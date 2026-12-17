@@ -619,6 +619,19 @@ function bankText(value) {
     .trim();
 }
 
+function formField(html, name) {
+  const source = String(html || '');
+  const patterns = [
+    new RegExp(`name=["']${name}["'][^>]*value=["']([^"']*)["']`, 'i'),
+    new RegExp(`value=["']([^"']*)["'][^>]*name=["']${name}["']`, 'i'),
+  ];
+  for (const pattern of patterns) {
+    const match = source.match(pattern);
+    if (match) return bankText(match[1]);
+  }
+  return '';
+}
+
 function bankPlain(value) {
   return String(value || '')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -956,10 +969,19 @@ async function handleCrm(req, res) {
         ].join('\n'),
       });
     }
-    const code = bankText(xmlTag(bodyText, 'ResponseCode'));
-    const message = bankText(xmlTag(bodyText, 'ResponseMessage'));
+    const code =
+      bankText(xmlTag(bodyText, 'ResponseCode')) || formField(bodyText, 'ResponseCode');
+    const message =
+      bankText(xmlTag(bodyText, 'ResponseMessage')) ||
+      formField(bodyText, 'ResponseMessage');
     const plain = bankPlain(bodyText);
-    const acceptedForm = !code && /ThreeD|card|form/i.test(bodyText) && status >= 200 && status < 400;
+    const postsToFail = /action=fail/i.test(bodyText);
+    const acceptedForm =
+      !code &&
+      !postsToFail &&
+      /<form[\s>]/i.test(bodyText) &&
+      status >= 200 &&
+      status < 400;
     const lines = [
       `Ortam: ${sent.mode}`,
       `CustomerId: ${sent.customerId}`,
@@ -970,6 +992,9 @@ async function handleCrm(req, res) {
       code ? `ResponseCode: ${code}` : '',
       message ? `ResponseMessage: ${message}` : '',
       acceptedForm ? 'Banka 3D formu döndü. Kullanıcı ve mağaza kabul edildi.' : '',
+      postsToFail && !acceptedForm
+        ? 'Bu yanıt 3D ekranı değil. Banka hatayı ödeme sayfasının fail adresine postalıyor.'
+        : '',
       !code && !message && plain ? `Banka metni: ${plain}` : '',
     ].filter(Boolean);
     return ok(req, res, {
