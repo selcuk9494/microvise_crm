@@ -270,7 +270,13 @@ async function loadYazilimPosSettingsMasked() {
       limit 1
     `,
   );
-  return result.rows[0] || null;
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    ...row,
+    kuveyt_customer_id: String(row.kuveyt_customer_id || '').replace(/\D/g, ''),
+    merchant_id: String(row.merchant_id || '').replace(/\D/g, ''),
+  };
 }
 
 function getQuery(req) {
@@ -697,8 +703,11 @@ async function handleCrm(req, res) {
       String(body.mode || 'test').trim().toLowerCase() === 'live' ? 'live' : 'test';
     const kuveytCustomerId = String(
       body.kuveytCustomerId || body.customerId || '',
-    ).trim();
-    const merchantId = String(body.merchantId || '').trim();
+    ).replace(/\D/g, '');
+    const merchantId = String(body.merchantId || '').replace(/\D/g, '');
+    if (!kuveytCustomerId || !merchantId) {
+      return badRequest(req, res, 'CustomerId ve MerchantId yalnızca rakam olmalı.');
+    }
     const userName = String(body.userName || body.username || '').trim();
   const passwordRaw = body.password;
     const existing = await query(

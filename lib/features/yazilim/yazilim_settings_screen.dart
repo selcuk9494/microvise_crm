@@ -165,12 +165,14 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
                         controller: _kuveytCustomerId,
                         decoration: const InputDecoration(
                           labelText: 'CustomerId',
+                          helperText: 'Yalnızca rakam',
                         ),
                       ),
                       TextField(
                         controller: _merchantId,
                         decoration: const InputDecoration(
                           labelText: 'MerchantId',
+                          helperText: 'Yalnızca rakam. Başındaki harf bankaya gitmez.',
                         ),
                       ),
                       TextField(

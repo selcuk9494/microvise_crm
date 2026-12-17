@@ -12,6 +12,10 @@ const LIVE_PAY_URL =
 const LIVE_PROVISION_URL =
   'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelProvisionGate';
 
+function digitsOnly(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
 function sha1Base64(value) {
   return crypto.createHash('sha1').update(String(value), 'utf8').digest('base64');
 }
@@ -87,8 +91,8 @@ async function loadKuveytConfig(queryFn) {
       String(row.mode || '').trim().toLowerCase() === 'live' ? 'live' : 'test';
     const merged = {
       mode,
-      customerId: String(row.kuveyt_customer_id || envFallback.customerId).trim(),
-      merchantId: String(row.merchant_id || envFallback.merchantId).trim(),
+      customerId: digitsOnly(row.kuveyt_customer_id) || digitsOnly(envFallback.customerId),
+      merchantId: digitsOnly(row.merchant_id) || digitsOnly(envFallback.merchantId),
       userName: String(row.user_name || envFallback.userName).trim(),
       password: row.password != null && String(row.password).length > 0
         ? String(row.password)
@@ -147,6 +151,14 @@ function toMinorAmount(amount) {
   return Math.round(value * 100);
 }
 
+function ipv4(value) {
+  const match = String(value || '').match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  if (!match) return '127.0.0.1';
+  const parts = match[0].split('.');
+  if (parts.some((part) => Number(part) > 255)) return '127.0.0.1';
+  return match[0];
+}
+
 function cardTypeFromNumber(cardNumber) {
   const digits = String(cardNumber || '').replace(/\D/g, '');
   if (digits.startsWith('4')) return 'Visa';
@@ -165,10 +177,13 @@ function buildPayXml({
   holder,
   clientIp,
 }) {
+  const merchantId = digitsOnly(config.merchantId);
+  const customerId = digitsOnly(config.customerId);
+  const amount = String(Math.round(Number(amountMinor) || 0));
   const hash = payHash({
-    merchantId: config.merchantId,
+    merchantId,
     merchantOrderId,
-    amount: amountMinor,
+    amount,
     okUrl,
     failUrl,
     userName: config.userName,
@@ -182,8 +197,8 @@ function buildPayXml({
     `<OkUrl>${xmlEscape(okUrl)}</OkUrl>` +
     `<FailUrl>${xmlEscape(failUrl)}</FailUrl>` +
     `<HashData>${xmlEscape(hash)}</HashData>` +
-    `<MerchantId>${xmlEscape(config.merchantId)}</MerchantId>` +
-    `<CustomerId>${xmlEscape(config.customerId)}</CustomerId>` +
+    `<MerchantId>${xmlEscape(merchantId)}</MerchantId>` +
+    `<CustomerId>${xmlEscape(customerId)}</CustomerId>` +
     `<UserName>${xmlEscape(config.userName)}</UserName>` +
     `<CardNumber>${xmlEscape(card.number)}</CardNumber>` +
     `<CardExpireDateYear>${xmlEscape(card.year)}</CardExpireDateYear>` +
@@ -194,14 +209,14 @@ function buildPayXml({
     '<BatchID>0</BatchID>' +
     '<TransactionType>Sale</TransactionType>' +
     '<InstallmentCount>0</InstallmentCount>' +
-    `<Amount>${xmlEscape(amountMinor)}</Amount>` +
-    `<DisplayAmount>${xmlEscape(amountMinor)}</DisplayAmount>` +
+    `<Amount>${xmlEscape(amount)}</Amount>` +
+    `<DisplayAmount>${xmlEscape(amount)}</DisplayAmount>` +
     `<CurrencyCode>${xmlEscape(currencyCode(currency))}</CurrencyCode>` +
     `<MerchantOrderId>${xmlEscape(merchantOrderId)}</MerchantOrderId>` +
     '<TransactionSecurity>3</TransactionSecurity>' +
     '<DeviceData>' +
     '<DeviceChannel>02</DeviceChannel>' +
-    `<ClientIP>${xmlEscape(clientIp || '127.0.0.1')}</ClientIP>` +
+    `<ClientIP>${xmlEscape(ipv4(clientIp))}</ClientIP>` +
     '</DeviceData>' +
     '<CardHolderData>' +
     `<BillAddrCity>${xmlEscape(holder.city || 'İstanbul')}</BillAddrCity>` +
@@ -220,10 +235,13 @@ function buildPayXml({
 }
 
 function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md }) {
+  const merchantId = digitsOnly(config.merchantId);
+  const customerId = digitsOnly(config.customerId);
+  const amount = String(Math.round(Number(amountMinor) || 0));
   const hash = provisionHash({
-    merchantId: config.merchantId,
+    merchantId,
     merchantOrderId,
-    amount: amountMinor,
+    amount,
     userName: config.userName,
     password: config.password,
   });
@@ -231,13 +249,13 @@ function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md 
     '<KuveytTurkVPosMessage xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">' +
     '<APIVersion>1.0.0</APIVersion>' +
     `<HashData>${xmlEscape(hash)}</HashData>` +
-    `<MerchantId>${xmlEscape(config.merchantId)}</MerchantId>` +
-    `<CustomerId>${xmlEscape(config.customerId)}</CustomerId>` +
+    `<MerchantId>${xmlEscape(merchantId)}</MerchantId>` +
+    `<CustomerId>${xmlEscape(customerId)}</CustomerId>` +
     `<UserName>${xmlEscape(config.userName)}</UserName>` +
     '<TransactionType>Sale</TransactionType>' +
     '<InstallmentCount>0</InstallmentCount>' +
     `<CurrencyCode>${xmlEscape(currencyCode(currency))}</CurrencyCode>` +
-    `<Amount>${xmlEscape(amountMinor)}</Amount>` +
+    `<Amount>${xmlEscape(amount)}</Amount>` +
     `<MerchantOrderId>${xmlEscape(merchantOrderId)}</MerchantOrderId>` +
     '<TransactionSecurity>3</TransactionSecurity>' +
     '<KuveytTurkVPosAdditionalData>' +
