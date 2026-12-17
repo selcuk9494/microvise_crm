@@ -10,8 +10,11 @@ import 'package:intl/intl.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../../core/api/api_client.dart';
+import '../../core/ui/app_badge.dart';
 import '../../core/ui/app_card.dart';
+import '../../core/ui/app_dense_list.dart';
 import '../../core/ui/app_page_layout.dart';
+import '../../core/ui/app_phosphor_icons.dart';
 
 /// Microvise Yazılım faturaları. Innovation satış faturası ve sanal POS'u kullanmaz.
 class YazilimScreen extends ConsumerStatefulWidget {
@@ -163,68 +166,33 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     if (_invoices.isEmpty) {
       return const Text('Bu görünümde Yazılım faturası yok.');
     }
-    return ListView.separated(
-      itemCount: _invoices.length,
-      separatorBuilder: (_, _) => const Gap(8),
-      itemBuilder: (context, index) {
-        final invoice = _invoices[index];
-        final total = double.tryParse('${invoice['grand_total']}') ?? 0;
-        final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
-        final open = total - paid;
-        final status = (invoice['status'] ?? '').toString();
-        return AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${invoice['customer_name'] ?? ''} · ${invoice['invoice_number'] ?? ''}',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              const Gap(4),
-              Text(
-                '${invoice['description'] ?? ''} · $status · ${money.format(open > 0 ? open : total)}',
-                style: TextStyle(color: AppTheme.textMuted),
-              ),
-              if (_hasPdf(invoice)) ...[
-                const Gap(4),
-                Text(
-                  'Kıbrıs e-fatura: ${invoice['external_invoice_number'] ?? invoice['external_pdf_name'] ?? 'yüklü'}',
-                  style: TextStyle(color: AppTheme.textMuted),
-                ),
-              ],
-              const Gap(8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => _openEditInvoice('${invoice['id']}'),
-                    child: const Text('Düzenle'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => _copyInvoice('${invoice['id']}'),
-                    child: const Text('Kopyala'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => _uploadPdf(invoice),
-                    child: Text(_hasPdf(invoice) ? 'E-faturayı değiştir' : 'Kıbrıs e-faturası yükle'),
-                  ),
-                  if (open > 0.009) ...[
-                    OutlinedButton(
-                      onPressed: () => _createLink('${invoice['id']}'),
-                      child: const Text('Ödeme linki'),
-                    ),
-                    FilledButton(
-                      onPressed: () => _sendMail('${invoice['id']}'),
-                      child: const Text('Mail + e-fatura'),
-                    ),
-                  ],
-                ],
-              ),
-            ],
+    final wide = MediaQuery.sizeOf(context).width >= 980;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          if (wide) const _YazilimListHeader(),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _invoices.length,
+              itemBuilder: (context, index) {
+                return _YazilimInvoiceRow(
+                  invoice: _invoices[index],
+                  index: index,
+                  wide: wide,
+                  money: money,
+                  hasPdf: _hasPdf(_invoices[index]),
+                  onEdit: () => _openEditInvoice('${_invoices[index]['id']}'),
+                  onCopy: () => _copyInvoice('${_invoices[index]['id']}'),
+                  onPdf: () => _uploadPdf(_invoices[index]),
+                  onLink: () => _createLink('${_invoices[index]['id']}'),
+                  onMail: () => _sendMail('${_invoices[index]['id']}'),
+                );
+              },
+            ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
@@ -374,5 +342,356 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'failed' => 'Başarısız',
       _ => 'Ödeme bekliyor',
     };
+  }
+}
+
+class _YazilimListHeader extends StatelessWidget {
+  const _YazilimListHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    Text header(String label, {bool end = false}) {
+      return Text(
+        label,
+        textAlign: end ? TextAlign.end : TextAlign.start,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: AppTheme.textMuted,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+    }
+
+    return Container(
+      height: AppDenseList.headerH,
+      padding: const EdgeInsets.symmetric(horizontal: AppDenseList.rowH),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceMuted.withValues(alpha: 0.9),
+        border: Border(bottom: AppDenseList.hairline),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: AppInvoiceTableCols.check),
+          Expanded(child: header('Cari / Fatura')),
+          SizedBox(width: AppInvoiceTableCols.date, child: header('Tarih')),
+          SizedBox(width: AppInvoiceTableCols.type, child: header('Tür')),
+          SizedBox(width: AppInvoiceTableCols.status, child: header('Durum')),
+          SizedBox(
+            width: AppInvoiceTableCols.amount,
+            child: header('KDV Dahil', end: true),
+          ),
+          const SizedBox(width: AppInvoiceTableCols.actions),
+        ],
+      ),
+    );
+  }
+}
+
+class _YazilimInvoiceRow extends StatelessWidget {
+  const _YazilimInvoiceRow({
+    required this.invoice,
+    required this.index,
+    required this.wide,
+    required this.money,
+    required this.hasPdf,
+    required this.onEdit,
+    required this.onCopy,
+    required this.onPdf,
+    required this.onLink,
+    required this.onMail,
+  });
+
+  final Map<String, dynamic> invoice;
+  final int index;
+  final bool wide;
+  final NumberFormat money;
+  final bool hasPdf;
+  final VoidCallback onEdit;
+  final VoidCallback onCopy;
+  final VoidCallback onPdf;
+  final VoidCallback onLink;
+  final VoidCallback onMail;
+
+  double get _total => double.tryParse('${invoice['grand_total']}') ?? 0;
+  double get _paid => double.tryParse('${invoice['paid_amount']}') ?? 0;
+  double get _open => _total - _paid;
+  String get _status => (invoice['status'] ?? '').toString();
+
+  @override
+  Widget build(BuildContext context) {
+    final customer = (invoice['customer_name'] ?? '').toString();
+    final number = (invoice['invoice_number'] ?? '').toString();
+    final description = (invoice['description'] ?? '').toString().trim();
+    final official = (invoice['external_invoice_number'] ?? '').toString().trim();
+    return Material(
+      color: AppDenseList.rowFill(index),
+      child: InkWell(
+        onTap: onEdit,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(bottom: AppDenseList.hairline),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDenseList.rowH,
+              vertical: 6,
+            ),
+            child: wide
+                ? _wide(context, customer, number, description, official)
+                : _compact(context, customer, number, description, official),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _wide(
+    BuildContext context,
+    String customer,
+    String number,
+    String description,
+    String official,
+  ) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AppDenseList.rowHeight),
+      child: Row(
+        children: [
+          const SizedBox(width: AppInvoiceTableCols.check),
+          Expanded(child: _identity(context, customer, number)),
+          SizedBox(
+            width: AppInvoiceTableCols.date,
+            child: Text(
+              _dateLabel(),
+              maxLines: 1,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSoft,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: AppInvoiceTableCols.type,
+            child: Text(
+              'Satış',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSoft,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: AppInvoiceTableCols.status,
+            child: _badges(description, official),
+          ),
+          SizedBox(
+            width: AppInvoiceTableCols.amount,
+            child: _amount(context),
+          ),
+          SizedBox(width: AppInvoiceTableCols.actions, child: _actions()),
+        ],
+      ),
+    );
+  }
+
+  Widget _compact(
+    BuildContext context,
+    String customer,
+    String number,
+    String description,
+    String official,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _identity(context, customer, number)),
+            _amount(context),
+          ],
+        ),
+        const Gap(6),
+        _badges(description, official),
+        const Gap(4),
+        _actions(),
+      ],
+    );
+  }
+
+  Widget _identity(BuildContext context, String customer, String number) {
+    return Row(
+      children: [
+        AppDenseLeadingIcon(
+          icon: AppPhosphorIcons.receipt,
+          color: AppTheme.primary,
+        ),
+        const Gap(AppInvoiceTableCols.leadingGap),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                customer.isEmpty ? 'Cari' : customer,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: 12.5,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                number,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 11.5,
+                  height: 1.15,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textSoft,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _badges(String description, String official) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        AppBadge(dense: true, label: _statusLabel(), tone: _statusTone()),
+        if (hasPdf)
+          AppBadge(
+            dense: true,
+            label: official.isEmpty ? 'Kıbrıs e-fatura' : official,
+            tone: AppBadgeTone.success,
+          )
+        else
+          const AppBadge(
+            dense: true,
+            label: 'E-fatura yok',
+            tone: AppBadgeTone.neutral,
+          ),
+        if (description.isNotEmpty)
+          AppBadge(
+            dense: true,
+            label: description,
+            tone: AppBadgeTone.neutral,
+          ),
+      ],
+    );
+  }
+
+  Widget _amount(BuildContext context) {
+    final open = _open > 0.009;
+    return Text(
+      money.format(open ? _open : _total),
+      textAlign: TextAlign.end,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w800,
+        color: open ? AppTheme.warning : AppTheme.success,
+      ),
+    );
+  }
+
+  Widget _actions() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        _YazilimIconButton(
+          tooltip: 'Düzenle',
+          icon: Icons.edit_outlined,
+          onPressed: onEdit,
+        ),
+        _YazilimIconButton(
+          tooltip: 'Kopyala',
+          icon: Icons.copy_outlined,
+          onPressed: onCopy,
+        ),
+        _YazilimIconButton(
+          tooltip: hasPdf ? 'E-faturayı değiştir' : 'Kıbrıs e-faturası yükle',
+          icon: Icons.picture_as_pdf_outlined,
+          onPressed: onPdf,
+        ),
+        _YazilimIconButton(
+          tooltip: 'Ödeme linki',
+          icon: AppPhosphorIcons.link,
+          onPressed: _open > 0.009 ? onLink : null,
+        ),
+        _YazilimIconButton(
+          tooltip: 'Mail + e-fatura',
+          icon: AppPhosphorIcons.paperPlaneTilt,
+          onPressed: _open > 0.009 ? onMail : null,
+        ),
+      ],
+    );
+  }
+
+  String _dateLabel() {
+    final raw = (invoice['invoice_date'] ?? invoice['created_at'] ?? '')
+        .toString();
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return '';
+    return DateFormat('dd.MM.yyyy').format(parsed.toLocal());
+  }
+
+  String _statusLabel() {
+    return switch (_status) {
+      'paid' => 'Tahsil',
+      'partial' => 'Kısmi',
+      'draft' => 'Taslak',
+      'cancelled' => 'İptal',
+      _ => 'Açık',
+    };
+  }
+
+  AppBadgeTone _statusTone() {
+    return switch (_status) {
+      'paid' => AppBadgeTone.success,
+      'draft' => AppBadgeTone.neutral,
+      'cancelled' => AppBadgeTone.error,
+      _ => AppBadgeTone.warning,
+    };
+  }
+}
+
+class _YazilimIconButton extends StatelessWidget {
+  const _YazilimIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        onPressed: onPressed,
+        icon: Icon(
+          icon,
+          size: 16,
+          color: enabled ? AppTheme.primary : AppTheme.textMuted,
+        ),
+      ),
+    );
   }
 }
