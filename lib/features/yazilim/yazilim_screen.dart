@@ -35,6 +35,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   String _query = '';
   String _statusFilter = 'all';
   String _pdfFilter = 'all';
+  String _paymentFilter = 'active';
   final _queryController = TextEditingController();
 
   bool get _showsPayments =>
@@ -55,7 +56,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   @override
   void didUpdateWidget(covariant YazilimScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.section != widget.section) _load();
+    if (oldWidget.section != widget.section) {
+      _query = '';
+      _queryController.clear();
+      _paymentFilter = 'active';
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -310,6 +316,27 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
+  List<Map<String, dynamic>> get _visiblePayments {
+    final query = _query.trim().toLowerCase();
+    return _payments.where((payment) {
+      final status = (payment['status'] ?? '').toString();
+      if (_paymentFilter == 'active' && status == 'cancelled') return false;
+      if (_paymentFilter != 'active' &&
+          _paymentFilter != 'all' &&
+          status != _paymentFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final haystack = [
+        payment['customer_name'],
+        payment['invoice_number'],
+        payment['description'],
+        payment['response_message'],
+      ].join(' ').toLowerCase();
+      return haystack.contains(query);
+    }).toList(growable: false);
+  }
+
   Widget _paymentList(NumberFormat money) {
     if (_payments.isEmpty) {
       return Text(
@@ -318,36 +345,208 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             : 'Bekleyen Kuveyt Türk ödemesi yok.',
       );
     }
-    return ListView.separated(
-      itemCount: _payments.length,
-      separatorBuilder: (_, _) => const Gap(8),
-      itemBuilder: (context, index) {
-        final payment = _payments[index];
-        final amount = (int.tryParse('${payment['amount_minor']}') ?? 0) / 100;
-        final status = (payment['status'] ?? '').toString();
-        return AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final payments = _visiblePayments;
+    final canCancel = widget.section == 'sanal_pos';
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          _paymentFilters(payments.length, canCancel),
+          Expanded(
+            child: payments.isEmpty
+                ? const Center(child: Text('Filtreye uyan ödeme yok.'))
+                : ListView.builder(
+                    itemCount: payments.length,
+                    itemBuilder: (context, index) {
+                      final payment = payments[index];
+                      final status = (payment['status'] ?? '').toString();
+                      final amount =
+                          (int.tryParse('${payment['amount_minor']}') ?? 0) /
+                          100;
+                      final message = (payment['response_message'] ?? '')
+                          .toString();
+                      final zebra = index.isOdd;
+                      return Material(
+                        color: zebra
+                            ? AppTheme.primary.withValues(alpha: 0.04)
+                            : Colors.transparent,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${payment['customer_name'] ?? ''} · ${payment['invoice_number'] ?? ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    if (message.isNotEmpty)
+                                      Text(
+                                        message,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: AppTheme.textMuted,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const Gap(8),
+                              Text(
+                                money.format(amount),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const Gap(8),
+                              AppBadge(
+                                dense: true,
+                                label: _paymentStatus(status),
+                                tone: _paymentTone(status),
+                              ),
+                              if (canCancel && status != 'cancelled') ...[
+                                const Gap(4),
+                                _YazilimIconButton(
+                                  tooltip: 'Listeden çıkar',
+                                  icon: Icons.close,
+                                  onPressed: () => _cancelPayment(payment),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentFilters(int visibleCount, bool canCancel) {
+    Widget chip(String label, bool selected, VoidCallback onTap) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ChoiceChip(
+          visualDensity: VisualDensity.compact,
+          label: Text(label),
+          selected: selected,
+          onSelected: (_) => onTap(),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      child: Column(
+        children: [
+          Row(
             children: [
               Text(
-                '${payment['customer_name'] ?? ''} · ${payment['invoice_number'] ?? ''}',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              const Gap(4),
-              Text(
-                '${money.format(amount)} · ${_paymentStatus(status)}',
-                style: TextStyle(color: AppTheme.textMuted),
-              ),
-              if ((payment['response_message'] ?? '').toString().isNotEmpty)
-                Text(
-                  '${payment['response_message']}',
-                  style: TextStyle(color: AppTheme.textMuted),
+                '$visibleCount kayıt',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: 12,
                 ),
+              ),
+              const Gap(8),
+              Expanded(
+                child: TextField(
+                  controller: _queryController,
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(AppPhosphorIcons.magnifyingGlass),
+                    hintText: 'Cari, fatura no veya banka mesajı',
+                    isDense: true,
+                  ),
+                ),
+              ),
             ],
           ),
-        );
-      },
+          if (canCancel) ...[
+            const Gap(6),
+            SizedBox(
+              height: 34,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  chip('Sayfada', _paymentFilter == 'active', () {
+                    setState(() => _paymentFilter = 'active');
+                  }),
+                  chip('Tümü', _paymentFilter == 'all', () {
+                    setState(() => _paymentFilter = 'all');
+                  }),
+                  chip('Bekleyen', _paymentFilter == 'pending', () {
+                    setState(() => _paymentFilter = 'pending');
+                  }),
+                  chip('3D', _paymentFilter == 'awaiting_3d', () {
+                    setState(() => _paymentFilter = 'awaiting_3d');
+                  }),
+                  chip('Başarısız', _paymentFilter == 'failed', () {
+                    setState(() => _paymentFilter = 'failed');
+                  }),
+                  chip('İptal', _paymentFilter == 'cancelled', () {
+                    setState(() => _paymentFilter = 'cancelled');
+                  }),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
+  }
+
+  Future<void> _cancelPayment(Map<String, dynamic> payment) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Listeden çıkar'),
+        content: const Text(
+          'Bu ödeme kaydı bekleyen listesinden çıkarılır. Tahsil edilmiş bir tutar silinmez.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Çıkar'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'cancel_payment'},
+        body: {'paymentId': '${payment['id']}'},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kayıt listeden çıkarıldı.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Çıkarılamadı: $error')),
+      );
+    }
   }
 
   bool _hasPdf(Map<String, dynamic> invoice) {
@@ -451,10 +650,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
 
   String _paymentStatus(String status) {
     return switch (status) {
-      'paid' => 'Tahsil edildi',
-      'awaiting_3d' => '3D doğrulama bekliyor',
+      'paid' => 'Tahsil',
+      'awaiting_3d' => '3D',
       'failed' => 'Başarısız',
-      _ => 'Ödeme bekliyor',
+      'cancelled' => 'İptal',
+      _ => 'Bekliyor',
+    };
+  }
+
+  AppBadgeTone _paymentTone(String status) {
+    return switch (status) {
+      'paid' => AppBadgeTone.success,
+      'failed' => AppBadgeTone.error,
+      'cancelled' => AppBadgeTone.neutral,
+      _ => AppBadgeTone.warning,
     };
   }
 }

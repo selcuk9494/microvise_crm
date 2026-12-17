@@ -413,7 +413,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;">
           <tr>
             <td style="background:#1d4ed8;padding:18px 24px;">
-              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:.12em;font-weight:700;color:#dbeafe;">MICROVISE YAZILIM</div>
+              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.35;font-weight:700;color:#dbeafe;">MİCROVİSE YAZILIM VE DIŞ TİCARET LİMİTED ŞİRKETİ</div>
               <div style="font-family:Segoe UI,Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">Ödeme</div>
             </td>
           </tr>
@@ -787,7 +787,9 @@ async function handleCrm(req, res) {
       return ok(req, res, { invoice: detail, mode: posConfig.mode });
     }
     if (view === 'sanal_pos' || view === 'tahsilat') {
-      const statuses = view === 'tahsilat' ? ['paid'] : ['pending', 'awaiting_3d', 'failed'];
+      const statuses = view === 'tahsilat'
+        ? ['paid']
+        : ['pending', 'awaiting_3d', 'failed', 'cancelled'];
       const result = await query(
         `
           select p.id, p.token, p.status, p.amount_minor, p.currency, p.response_message,
@@ -1200,6 +1202,23 @@ async function handleCrm(req, res) {
       [name, email, phone, invoiceNumber, description, amount.toFixed(2)],
     );
     return ok(req, res, { invoice: inserted.rows[0] });
+  }
+  if (action === 'cancel_payment') {
+    const paymentId = String(body.paymentId || body.id || '').trim();
+    if (!paymentId) return badRequest(req, res, 'Ödeme kaydı yok.');
+    const updated = await query(
+      `
+        update public.yazilim_pos_payments
+        set status = 'cancelled'
+        where id = $1 and status <> 'paid'
+        returning id, status
+      `,
+      [paymentId],
+    );
+    if (!updated.rows.length) {
+      return badRequest(req, res, 'Tahsil edilmiş ödeme listeden çıkarılamaz.');
+    }
+    return ok(req, res, { ok: true });
   }
   if (action === 'link' || action === 'mail') {
     const invoice = await loadYazilimInvoice(String(body.invoiceId || '').trim(), action === 'mail');
