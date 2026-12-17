@@ -6,11 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
-import '../../app/theme/app_theme.dart';
 import '../../core/api/api_client.dart';
-import '../../core/ui/app_badge.dart';
 import '../../core/ui/app_page_layout.dart';
 
 /// Microvise Yazılım faturaları. Innovation satış faturası ve sanal POS'u kullanmaz.
@@ -201,7 +200,53 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   @override
   Widget build(BuildContext context) {
     final money = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
-    return AppPageLayout(
+    final base = Theme.of(context);
+    final inter = GoogleFonts.interTextTheme(base.textTheme).apply(
+      bodyColor: _Erp.text,
+      displayColor: _Erp.text,
+    );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: const BorderSide(color: _Erp.inputBorder),
+    );
+    return Theme(
+      data: base.copyWith(
+        textTheme: inter,
+        primaryColor: _Erp.primary,
+        colorScheme: base.colorScheme.copyWith(primary: _Erp.primary),
+        inputDecorationTheme: InputDecorationTheme(
+          isDense: true,
+          filled: true,
+          fillColor: _Erp.surface,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          hintStyle: GoogleFonts.inter(fontSize: 13, color: _Erp.muted),
+          border: fieldBorder,
+          enabledBorder: fieldBorder,
+          focusedBorder: fieldBorder.copyWith(
+            borderSide: const BorderSide(color: _Erp.primarySoft),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: _Erp.primary,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: _Erp.primary,
+            minimumSize: const Size(0, 28),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ),
+      child: AppPageLayout(
       title: _title,
       subtitle: _subtitle,
       compactHeader: false,
@@ -219,6 +264,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           : _showsPayments
           ? _paymentList(money)
           : _invoiceList(money),
+      ),
     );
   }
 
@@ -313,20 +359,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                           },
                         ),
                 ),
+                _erpPager(
+                  total: invoices.length,
+                  page: page,
+                  pageCount: pageCount,
+                  pageSize: _invoicePageSize,
+                  onPageSize: (value) => setState(() {
+                    _invoicePageSize = value;
+                    _invoicePage = 1;
+                  }),
+                  onPage: (value) => setState(() => _invoicePage = value),
+                ),
               ],
             ),
           ),
-        ),
-        _erpPager(
-          total: invoices.length,
-          page: page,
-          pageCount: pageCount,
-          pageSize: _invoicePageSize,
-          onPageSize: (value) => setState(() {
-            _invoicePageSize = value;
-            _invoicePage = 1;
-          }),
-          onPage: (value) => setState(() => _invoicePage = value),
         ),
       ],
     );
@@ -346,7 +392,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               'Cari, fatura no veya açıklama',
               TextField(
                 controller: _queryController,
-                style: const TextStyle(fontSize: 13),
+                style: _erpInputStyle(),
                 decoration: _erpField(hint: 'Ara...'),
                 onSubmitted: (_) => _applyInvoiceFilters(),
               ),
@@ -422,14 +468,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 },
               ),
             ),
-            FilledButton(
-              onPressed: _applyInvoiceFilters,
-              child: const Text('Uygula'),
-            ),
-            OutlinedButton(
-              onPressed: _clearInvoiceFilters,
-              child: const Text('Temizle'),
-            ),
+            _erpApply(_applyInvoiceFilters),
+            _erpClear(_clearInvoiceFilters),
           ],
         ),
       ),
@@ -440,10 +480,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceMuted,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      decoration: const BoxDecoration(
+        color: _Erp.mutedBg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        border: Border(bottom: BorderSide(color: _Erp.divider)),
       ),
       child: Row(
         children: [
@@ -470,12 +510,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final when = _invoiceDate(invoice);
     final canPay = open > 0.009;
     return Container(
-      height: 44,
+      height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.7)),
-        ),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _Erp.divider)),
       ),
       child: Row(
         children: [
@@ -518,18 +556,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: open > 0.009 ? AppTheme.warning : AppTheme.success,
+                color: open > 0.009 ? _Erp.warningText : _Erp.successText,
               ),
             ),
             2,
             end: true,
           ),
           _erpCell(
-            AppBadge(
-              dense: true,
-              label: _invoiceStatus(status),
-              tone: _invoiceTone(status),
-            ),
+            _erpBadge(_invoiceStatus(status), _invoiceToneName(status)),
             2,
           ),
           _erpCell(
@@ -540,7 +574,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: hasPdf ? AppTheme.success : AppTheme.textMuted,
+                color: hasPdf ? _Erp.successText : _Erp.muted,
               ),
             ),
             2,
@@ -598,12 +632,13 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     };
   }
 
-  AppBadgeTone _invoiceTone(String status) {
+  String _invoiceToneName(String status) {
     return switch (status) {
-      'paid' => AppBadgeTone.success,
-      'draft' => AppBadgeTone.neutral,
-      'cancelled' => AppBadgeTone.error,
-      _ => AppBadgeTone.warning,
+      'paid' => 'success',
+      'partial' => 'info',
+      'draft' => 'neutral',
+      'cancelled' => 'danger',
+      _ => 'info',
     };
   }
 
@@ -730,11 +765,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         const Gap(12),
         Expanded(
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
-              borderRadius: BorderRadius.circular(12),
-            ),
+            decoration: _erpPanel(),
             child: Column(
               children: [
                 _paymentTableHeader(),
@@ -752,11 +783,21 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                           },
                         ),
                 ),
+                _erpPager(
+                  total: payments.length,
+                  page: page,
+                  pageCount: pageCount,
+                  pageSize: _paymentPageSize,
+                  onPageSize: (value) => setState(() {
+                    _paymentPageSize = value;
+                    _paymentPage = 1;
+                  }),
+                  onPage: (value) => setState(() => _paymentPage = value),
+                ),
               ],
             ),
           ),
         ),
-        _paymentPager(payments.length, page, pageCount),
       ],
     );
   }
@@ -776,7 +817,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           const Gap(6),
           Text(
             'Filtreleri temizleyin veya yeni ödeme linki oluşturun.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+            style: GoogleFonts.inter(color: _Erp.muted, fontSize: 13),
           ),
         ],
       ),
@@ -784,72 +825,18 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   }
 
   Widget _paymentFilterBar(bool canAct) {
-    InputDecoration fieldDecoration({String? hint}) {
-      return InputDecoration(
-        isDense: true,
-        filled: true,
-        fillColor: AppTheme.surface,
-        hintText: hint,
-        hintStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: AppTheme.border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: BorderSide(color: AppTheme.border),
-        ),
-      );
-    }
+    InputDecoration fieldDecoration({String? hint}) => _erpField(hint: hint);
 
     Widget labeled(String label, Widget child, {double width = 180}) {
-      return SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textSoft,
-              ),
-            ),
-            const Gap(4),
-            child,
-          ],
-        ),
-      );
+      return _erpLabeled(label, child, width: width);
     }
 
     Widget dateField(String label, DateTime? value, VoidCallback onPick) {
-      return labeled(
-        label,
-        InkWell(
-          onTap: onPick,
-          borderRadius: BorderRadius.circular(8),
-          child: InputDecorator(
-            decoration: fieldDecoration(),
-            child: Text(
-              _dateLabel(value),
-              style: TextStyle(
-                fontSize: 13,
-                color: value == null ? AppTheme.textMuted : AppTheme.text,
-              ),
-            ),
-          ),
-        ),
-      );
+      return _erpDateField(label, value, onPick);
     }
 
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
-        borderRadius: BorderRadius.circular(12),
-      ),
+      decoration: _erpPanel(),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Wrap(
@@ -861,7 +848,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               'Cari, fatura veya banka mesajı',
               TextField(
                 controller: _queryController,
-                style: const TextStyle(fontSize: 13),
+                style: _erpInputStyle(),
                 decoration: fieldDecoration(hint: 'Ara...'),
                 onSubmitted: (_) => _applyPaymentFilters(),
               ),
@@ -921,14 +908,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 },
               ),
             ),
-            FilledButton(
-              onPressed: _applyPaymentFilters,
-              child: const Text('Uygula'),
-            ),
-            OutlinedButton(
-              onPressed: _clearPaymentFilters,
-              child: const Text('Temizle'),
-            ),
+            _erpApply(_applyPaymentFilters),
+            _erpClear(_clearPaymentFilters),
           ],
         ),
       ),
@@ -942,10 +923,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         child: Text(
           label,
           textAlign: end ? TextAlign.end : TextAlign.start,
-          style: TextStyle(
+          style: GoogleFonts.inter(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: AppTheme.textSoft,
+            color: _Erp.secondary,
+            height: 1.25,
           ),
         ),
       );
@@ -954,10 +936,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return Container(
       height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceMuted,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      decoration: const BoxDecoration(
+        color: _Erp.mutedBg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+        border: Border(bottom: BorderSide(color: _Erp.divider)),
       ),
       child: Row(
         children: [
@@ -992,10 +974,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     }
 
     return Container(
-      height: 40,
+      height: 36,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.7))),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _Erp.divider)),
       ),
       child: Row(
         children: [
@@ -1026,11 +1008,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             end: true,
           ),
           cell(
-            AppBadge(
-              dense: true,
-              label: _paymentStatus(status),
-              tone: _paymentTone(status),
-            ),
+            _erpBadge(_paymentStatus(status), _paymentToneName(status)),
             2,
           ),
           cell(
@@ -1040,7 +1018,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
-                color: status == 'paid' ? AppTheme.primary : AppTheme.textMuted,
+                color: status == 'paid' ? _Erp.successText : _Erp.muted,
                 fontWeight: status == 'paid' ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
@@ -1054,7 +1032,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 if (canDrop)
                   _paymentLink('Çıkar', () => _cancelPayment(payment)),
                 if (!canRemind && !canDrop)
-                  Text('—', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                  Text('—', style: GoogleFonts.inter(color: _Erp.muted, fontSize: 13)),
               ],
             ),
             2,
@@ -1073,77 +1051,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       onPressed: onPressed,
-      child: Text(label, style: const TextStyle(fontSize: 13)),
-    );
-  }
-
-  Widget _paymentPager(int total, int page, int pageCount) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Row(
-        children: [
-          Text(
-            total == 0 ? 'Kayıt yok' : '$total kayıt',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
-          ),
-          const Spacer(),
-          Text(
-            'Sayfa başına',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
-          ),
-          const Gap(8),
-          SizedBox(
-            width: 72,
-            child: DropdownButtonFormField<int>(
-              initialValue: _paymentPageSize,
-              isDense: true,
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              items: const [
-                DropdownMenuItem(value: 20, child: Text('20')),
-                DropdownMenuItem(value: 50, child: Text('50')),
-                DropdownMenuItem(value: 100, child: Text('100')),
-              ],
-              onChanged: (value) {
-                if (value == null) return;
-                setState(() {
-                  _paymentPageSize = value;
-                  _paymentPage = 1;
-                });
-              },
-            ),
-          ),
-          const Gap(8),
-          OutlinedButton(
-            onPressed: page <= 1 ? null : () => setState(() => _paymentPage = page - 1),
-            child: const Text('Önceki'),
-          ),
-          const Gap(6),
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppTheme.primary,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              '$page',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-            ),
-          ),
-          const Gap(6),
-          OutlinedButton(
-            onPressed: page >= pageCount
-                ? null
-                : () => setState(() => _paymentPage = page + 1),
-            child: const Text('Sonraki'),
-          ),
-        ],
-      ),
+      child: Text(label, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500)),
     );
   }
 
@@ -1198,28 +1106,49 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     });
   }
 
+  TextStyle _erpInputStyle() {
+    return GoogleFonts.inter(fontSize: 13, color: _Erp.text, height: 1.25);
+  }
+
+  Widget _erpApply(VoidCallback onPressed) {
+    return FilledButton(onPressed: onPressed, child: const Text('Uygula'));
+  }
+
+  Widget _erpClear(VoidCallback onPressed) {
+    return TextButton(
+      style: TextButton.styleFrom(foregroundColor: _Erp.secondary),
+      onPressed: onPressed,
+      child: const Text('Temizle'),
+    );
+  }
+
   BoxDecoration _erpPanel() {
     return BoxDecoration(
-      color: AppTheme.surface,
-      border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
+      color: _Erp.surface,
+      border: Border.all(color: _Erp.border),
       borderRadius: BorderRadius.circular(12),
     );
   }
 
-  InputDecoration _erpField({String? hint}) {
+  InputDecoration _erpField({String? hint, Widget? suffix}) {
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
-      borderSide: BorderSide(color: AppTheme.border),
+      borderSide: const BorderSide(color: _Erp.inputBorder),
     );
     return InputDecoration(
       isDense: true,
       filled: true,
-      fillColor: AppTheme.surface,
+      fillColor: _Erp.surface,
       hintText: hint,
-      hintStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      hintStyle: GoogleFonts.inter(fontSize: 13, color: _Erp.muted),
+      suffixIcon: suffix,
+      suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       border: border,
       enabledBorder: border,
+      focusedBorder: border.copyWith(
+        borderSide: const BorderSide(color: _Erp.primarySoft),
+      ),
     );
   }
 
@@ -1231,10 +1160,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         children: [
           Text(
             label,
-            style: TextStyle(
+            style: GoogleFonts.inter(
               fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textSoft,
+              fontWeight: FontWeight.w500,
+              color: _Erp.secondary,
+              height: 1.25,
             ),
           ),
           const Gap(4),
@@ -1251,12 +1181,18 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         onTap: onPick,
         borderRadius: BorderRadius.circular(8),
         child: InputDecorator(
-          decoration: _erpField(),
+          decoration: _erpField(
+            suffix: const Icon(
+              Icons.calendar_today_outlined,
+              size: 16,
+              color: _Erp.muted,
+            ),
+          ),
           child: Text(
             _dateLabel(value),
-            style: TextStyle(
+            style: GoogleFonts.inter(
               fontSize: 13,
-              color: value == null ? AppTheme.textMuted : AppTheme.text,
+              color: value == null ? _Erp.muted : _Erp.text,
             ),
           ),
         ),
@@ -1272,10 +1208,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         textAlign: end ? TextAlign.end : TextAlign.start,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
+        style: GoogleFonts.inter(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: AppTheme.textSoft,
+          color: _Erp.secondary,
+          height: 1.25,
         ),
       ),
     );
@@ -1298,14 +1235,50 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         children: [
           Text(
             title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            style: GoogleFonts.inter(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: _Erp.text,
+            ),
           ),
           const Gap(6),
           Text(
             description,
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+            style: GoogleFonts.inter(color: _Erp.muted, fontSize: 13),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _erpBadge(String label, String tone) {
+    final colors = switch (tone) {
+      'success' => (_Erp.successBg, _Erp.successBorder, _Erp.successText),
+      'warning' => (_Erp.warningBg, _Erp.warningBorder, _Erp.warningText),
+      'danger' => (_Erp.dangerBg, _Erp.dangerBorder, _Erp.dangerText),
+      'info' => (_Erp.infoBg, _Erp.infoBorder, _Erp.infoText),
+      _ => (_Erp.neutralBg, _Erp.neutralBorder, _Erp.neutralText),
+    };
+    return Container(
+      height: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colors.$1,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: colors.$2),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.inter(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.11,
+          color: colors.$3,
+          height: 1,
+        ),
       ),
     );
   }
@@ -1318,36 +1291,41 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     required ValueChanged<int> onPageSize,
     required ValueChanged<int> onPage,
   }) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
+    final from = total == 0 ? 0 : ((page - 1) * pageSize) + 1;
+    final to = total == 0 ? 0 : (page * pageSize).clamp(0, total);
+    final outline = OutlinedButton.styleFrom(
+      foregroundColor: _Erp.text,
+      minimumSize: const Size(0, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      side: const BorderSide(color: _Erp.inputBorder),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _Erp.border)),
+      ),
       child: Row(
         children: [
           Text(
-            total == 0 ? 'Kayıt yok' : '$total kayıt',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+            '$from-$to / Toplam $total kayıt · Sayfa $page/$pageCount',
+            style: GoogleFonts.inter(fontSize: 13, color: _Erp.secondary),
           ),
           const Spacer(),
           Text(
             'Sayfa başına',
-            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+            style: GoogleFonts.inter(fontSize: 13, color: _Erp.secondary),
           ),
           const Gap(8),
           SizedBox(
-            width: 72,
+            width: 76,
             child: DropdownButtonFormField<int>(
               key: ValueKey('page-size-$pageSize'),
               initialValue: pageSize,
               isDense: true,
-              decoration: InputDecoration(
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 8,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
+              style: _erpInputStyle(),
+              decoration: _erpField(),
               items: const [
                 DropdownMenuItem(value: 20, child: Text('20')),
                 DropdownMenuItem(value: 50, child: Text('50')),
@@ -1360,6 +1338,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           ),
           const Gap(8),
           OutlinedButton(
+            style: outline,
             onPressed: page <= 1 ? null : () => onPage(page - 1),
             child: const Text('Önceki'),
           ),
@@ -1369,19 +1348,21 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             height: 32,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppTheme.primary,
+              color: _Erp.primary,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               '$page',
-              style: const TextStyle(
+              style: GoogleFonts.inter(
                 color: Colors.white,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
               ),
             ),
           ),
           const Gap(6),
           OutlinedButton(
+            style: outline,
             onPressed: page >= pageCount ? null : () => onPage(page + 1),
             child: const Text('Sonraki'),
           ),
@@ -1611,13 +1592,42 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     };
   }
 
-  AppBadgeTone _paymentTone(String status) {
+  String _paymentToneName(String status) {
     return switch (status) {
-      'paid' => AppBadgeTone.success,
-      'failed' => AppBadgeTone.error,
-      'cancelled' => AppBadgeTone.neutral,
-      _ => AppBadgeTone.warning,
+      'paid' => 'success',
+      'failed' => 'danger',
+      'cancelled' => 'neutral',
+      'awaiting_3d' => 'warning',
+      _ => 'info',
     };
   }
+}
+
+class _Erp {
+  static const text = Color(0xFF0F172A);
+  static const secondary = Color(0xFF475569);
+  static const muted = Color(0xFF64748B);
+  static const surface = Color(0xFFFFFFFF);
+  static const mutedBg = Color(0xFFF8FAFC);
+  static const border = Color(0xFFE2E8F0);
+  static const inputBorder = Color(0xFFCBD5E1);
+  static const divider = Color(0xFFEEF2F7);
+  static const primary = Color(0xFF1D4ED8);
+  static const primarySoft = Color(0xFF2563EB);
+  static const successBg = Color(0xFFECFDF5);
+  static const successBorder = Color(0xFFA7F3D0);
+  static const successText = Color(0xFF065F46);
+  static const warningBg = Color(0xFFFFFBEB);
+  static const warningBorder = Color(0xFFFDE68A);
+  static const warningText = Color(0xFF92400E);
+  static const dangerBg = Color(0xFFFEF2F2);
+  static const dangerBorder = Color(0xFFFECACA);
+  static const dangerText = Color(0xFF991B1B);
+  static const infoBg = Color(0xFFEFF6FF);
+  static const infoBorder = Color(0xFFBFDBFE);
+  static const infoText = Color(0xFF1E40AF);
+  static const neutralBg = Color(0xFFF1F5F9);
+  static const neutralBorder = Color(0xFFCBD5E1);
+  static const neutralText = Color(0xFF334155);
 }
 
