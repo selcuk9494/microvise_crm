@@ -399,6 +399,64 @@ function moneyLabel(amount, currency) {
   return `${value.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || 'TRY'}`;
 }
 
+function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
+  const name = escapeHtml(customerName);
+  const number = escapeHtml(invoiceNumber);
+  const amount = escapeHtml(amountLabel);
+  const href = escapeHtml(url);
+  return `<!doctype html>
+<html lang="tr">
+<body style="margin:0;padding:0;background:#eef3f9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f9;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;">
+          <tr>
+            <td style="background:#1d4ed8;padding:18px 24px;">
+              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:.12em;font-weight:700;color:#dbeafe;">MICROVISE YAZILIM</div>
+              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">Ödeme</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:22px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5;color:#0f172a;">
+              Merhaba ${name},<br>e-faturanız bu iletinin ekinde.
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:12px 24px 4px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
+                <tr>
+                  <td style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;">
+                    <div style="font-size:12px;color:#64748b;">Fatura</div>
+                    <div style="font-size:16px;font-weight:700;color:#0f172a;margin-top:2px;">${number}</div>
+                  </td>
+                  <td align="right" style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;">
+                    <div style="font-size:12px;color:#64748b;">Tutar</div>
+                    <div style="font-size:20px;font-weight:800;color:#1d4ed8;margin-top:2px;">${amount}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:18px 24px 8px;">
+              <a href="${href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;">Güvenli öde</a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 24px 22px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.45;color:#64748b;">
+              Ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>
+              crm.microvise.net
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
 async function nextInvoiceNumber() {
   const year = new Date().getFullYear();
   const result = await query(
@@ -554,6 +612,20 @@ function bankText(value) {
     .replace(/\+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function bankPlain(value) {
+  return String(value || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<HashData>[\s\S]*?<\/HashData>/gi, ' ')
+    .replace(/<CardNumber>[\s\S]*?<\/CardNumber>/gi, ' ')
+    .replace(/<CardCVV2>[\s\S]*?<\/CardCVV2>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\b\d{13,19}\b/g, '[kart]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 700);
 }
 
 async function markFailed(payment, code, message) {
@@ -811,6 +883,95 @@ async function handleCrm(req, res) {
     const freshConfig = await loadKuveytConfig(query);
     return ok(req, res, { settings, mode: freshConfig.mode });
   }
+  if (action === 'pos_test') {
+    const config = posConfig;
+    const sent = {
+      mode: config.mode,
+      customerId: config.customerId,
+      merchantId: config.merchantId,
+      userName: config.userName,
+      passwordLength: String(config.password || '').length,
+      url: config.payUrl,
+    };
+    const configError = kuveytConfigError(config);
+    if (configError) {
+      return ok(req, res, { ok: false, sent, log: configError });
+    }
+    const base = publicBaseUrl(req);
+    const xml = buildPayXml({
+      config,
+      okUrl: `${base}/api/yazilim?action=ok&token=test`,
+      failUrl: `${base}/api/yazilim?action=fail&token=test`,
+      amountMinor: 100,
+      merchantOrderId: `YZTEST${Date.now().toString(36).toUpperCase()}`,
+      currency: 'TRY',
+      clientIp: '127.0.0.1',
+      holder: {
+        email: 'odeme@microvise.net',
+        phone: '5338519494',
+        city: 'İstanbul',
+        address: 'Merkez',
+      },
+      card: {
+        number: '0000000000000000',
+        month: '12',
+        year: '30',
+        cvv: '000',
+        name: 'TEST',
+      },
+    });
+    let status = 0;
+    let bodyText = '';
+    try {
+      const response = await fetch(config.payUrl, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'Content-Type': 'application/xml',
+          'Content-Length': Buffer.byteLength(xml).toString(),
+        },
+        body: xml,
+      });
+      status = response.status;
+      bodyText = await response.text();
+    } catch (error) {
+      return ok(req, res, {
+        ok: false,
+        sent,
+        log: [
+          `Ortam: ${sent.mode}`,
+          `CustomerId: ${sent.customerId}`,
+          `MerchantId: ${sent.merchantId}`,
+          `UserName: ${sent.userName}`,
+          `Şifre uzunluğu: ${sent.passwordLength}`,
+          `Banka bağlantısı kurulamadı: ${error.message}`,
+        ].join('\n'),
+      });
+    }
+    const code = bankText(xmlTag(bodyText, 'ResponseCode'));
+    const message = bankText(xmlTag(bodyText, 'ResponseMessage'));
+    const plain = bankPlain(bodyText);
+    const acceptedForm = !code && /ThreeD|card|form/i.test(bodyText) && status >= 200 && status < 400;
+    const lines = [
+      `Ortam: ${sent.mode}`,
+      `CustomerId: ${sent.customerId}`,
+      `MerchantId: ${sent.merchantId}`,
+      `UserName: ${sent.userName}`,
+      `Şifre uzunluğu: ${sent.passwordLength}`,
+      `HTTP: ${status}`,
+      code ? `ResponseCode: ${code}` : '',
+      message ? `ResponseMessage: ${message}` : '',
+      acceptedForm ? 'Banka 3D formu döndü. Kullanıcı ve mağaza kabul edildi.' : '',
+      !code && !message && plain ? `Banka metni: ${plain}` : '',
+    ].filter(Boolean);
+    return ok(req, res, {
+      ok: code === '00' || acceptedForm,
+      sent,
+      code,
+      message,
+      log: lines.join('\n'),
+    });
+  }
   if (action === 'save') {
     const invoiceId = String(body.id || body.invoiceId || '').trim();
     const customerId = String(body.customer_id || body.customerId || '').trim();
@@ -1065,15 +1226,15 @@ async function handleCrm(req, res) {
       subject: `Microvise Yazılım ödeme · ${official}`,
       text:
         `Merhaba ${invoice.customer_name},\n\n` +
-        `Kıbrıs şirketinden kesilen ${official} e-faturanız ektedir.\n` +
-        `Türkiye şirketi Microvise Yazılım tahsilatı için ödeme linki:\n${linked.url}\n\n` +
-        `Tutar: ${amountLabel}\n`,
-      html:
-        `<p>Merhaba ${escapeHtml(invoice.customer_name)},</p>` +
-        `<p>Kıbrıs şirketinden kesilen <strong>${escapeHtml(official)}</strong> e-faturası ektedir.</p>` +
-        `<p>Türkiye şirketi Microvise Yazılım tahsilatı için ödeme linki:<br>` +
-        `<a href="${escapeHtml(linked.url)}">${escapeHtml(linked.url)}</a></p>` +
-        `<p>Tutar: <strong>${escapeHtml(amountLabel)}</strong></p>`,
+        `${official} e-faturanız ektedir.\n` +
+        `Tutar: ${amountLabel}\n` +
+        `Güvenli ödeme: ${linked.url}\n`,
+      html: paymentMailHtml({
+        customerName: invoice.customer_name,
+        invoiceNumber: official,
+        amountLabel,
+        url: linked.url,
+      }),
       attachments: [
         {
           filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
