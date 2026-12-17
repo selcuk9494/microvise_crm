@@ -61,8 +61,13 @@ async function ensureYazilimTables() {
       response_code text,
       response_message text,
       created_at timestamptz not null default now(),
-      paid_at timestamptz
+      paid_at timestamptz,
+      reminded_at timestamptz
     )
+  `);
+  await query(`
+    alter table public.yazilim_pos_payments
+      add column if not exists reminded_at timestamptz
   `);
   await query(`
     create index if not exists idx_yazilim_pos_payments_invoice
@@ -789,12 +794,13 @@ async function handleCrm(req, res) {
     if (view === 'sanal_pos' || view === 'tahsilat') {
       const statuses = view === 'tahsilat'
         ? ['paid']
-        : ['pending', 'awaiting_3d', 'failed', 'cancelled'];
+        : ['pending', 'awaiting_3d', 'failed', 'cancelled', 'paid'];
       const result = await query(
         `
-          select p.id, p.token, p.status, p.amount_minor, p.currency, p.response_message,
-                 p.created_at, p.paid_at, p.provision_number,
-                 i.invoice_number, i.customer_name, i.description
+          select p.id, p.invoice_id, p.token, p.status, p.amount_minor, p.currency,
+                 p.response_message, p.created_at, p.paid_at, p.reminded_at,
+                 p.provision_number,
+                 i.invoice_number, i.customer_name, i.customer_email, i.description
           from public.yazilim_pos_payments p
           join public.yazilim_invoices i on i.id = p.invoice_id
           where p.status = any($1::text[])
@@ -1219,6 +1225,65 @@ async function handleCrm(req, res) {
       return badRequest(req, res, 'Tahsil edilmiş ödeme listeden çıkarılamaz.');
     }
     return ok(req, res, { ok: true });
+  }
+  if (action === 'remind') {
+    const paymentId = String(body.paymentId || body.id || '').trim();
+    if (!paymentId) return badRequest(req, res, 'Ödeme kaydı yok.');
+    const found = await query(
+      `
+        select p.id, p.token, p.status, p.amount_minor, p.currency,
+               i.customer_name, i.customer_email, i.invoice_number,
+               i.external_invoice_number, i.external_pdf, i.external_pdf_name
+        from public.yazilim_pos_payments p
+        join public.yazilim_invoices i on i.id = p.invoice_id
+        where p.id = $1
+      `,
+      [paymentId],
+    );
+    const row = found.rows[0];
+    if (!row) return badRequest(req, res, 'Ödeme kaydı yok.');
+    if (row.status === 'paid') {
+      return badRequest(req, res, 'Tahsil edilmiş ödemeye hatırlatma gitmez.');
+    }
+    if (row.status === 'cancelled') {
+      return badRequest(req, res, 'Listeden çıkarılmış kayda hatırlatma gitmez.');
+    }
+    if (!row.customer_email) return badRequest(req, res, 'Faturada e-posta yok.');
+    if (!row.external_pdf) return badRequest(req, res, 'Önce e-faturayı yükleyin.');
+    const pdf = pdfBuffer(row.external_pdf);
+    const official = String(row.external_invoice_number || row.invoice_number);
+    const filename = String(row.external_pdf_name || `efatura-${official}.pdf`)
+      .replace(/[^\w.\-]+/g, '_')
+      .slice(0, 80);
+    const amountLabel = moneyLabel(row.amount_minor / 100, row.currency);
+    const url = `${publicBaseUrl(req)}/y/${row.token}`;
+    await sendEmail({
+      to: row.customer_email,
+      subject: `Ödeme hatırlatması · ${official}`,
+      text:
+        `Merhaba ${row.customer_name},\n\n` +
+        `${official} e-faturanız ektedir.\n` +
+        `Tutar: ${amountLabel}\n` +
+        `Güvenli ödeme: ${url}\n`,
+      html: paymentMailHtml({
+        customerName: row.customer_name,
+        invoiceNumber: official,
+        amountLabel,
+        url,
+      }),
+      attachments: [
+        {
+          filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
+          content: pdf.toString('base64'),
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+    await query(
+      `update public.yazilim_pos_payments set reminded_at = now() where id = $1`,
+      [paymentId],
+    );
+    return ok(req, res, { emailed: row.customer_email });
   }
   if (action === 'link' || action === 'mail') {
     const invoice = await loadYazilimInvoice(String(body.invoiceId || '').trim(), action === 'mail');

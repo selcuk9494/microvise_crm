@@ -363,17 +363,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                       final amount =
                           (int.tryParse('${payment['amount_minor']}') ?? 0) /
                           100;
-                      final message = (payment['response_message'] ?? '')
-                          .toString();
-                      final zebra = index.isOdd;
+                      final meta = _paymentMeta(payment);
+                      final canRemind = canCancel &&
+                          status != 'paid' &&
+                          status != 'cancelled';
+                      final canDrop =
+                          canCancel && status != 'paid' && status != 'cancelled';
                       return Material(
-                        color: zebra
-                            ? AppTheme.primary.withValues(alpha: 0.04)
+                        color: index.isOdd
+                            ? AppTheme.primary.withValues(alpha: 0.035)
                             : Colors.transparent,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
+                            horizontal: 10,
+                            vertical: 2,
                           ),
                           child: Row(
                             children: [
@@ -386,43 +389,60 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        height: 1.15,
                                       ),
                                     ),
-                                    if (message.isNotEmpty)
+                                    if (meta.isNotEmpty)
                                       Text(
-                                        message,
+                                        meta,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          color: AppTheme.textMuted,
-                                          fontSize: 12,
+                                          color: status == 'paid'
+                                              ? AppTheme.primary
+                                              : AppTheme.textMuted,
+                                          fontSize: 11,
+                                          height: 1.15,
+                                          fontWeight: status == 'paid'
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
                                         ),
                                       ),
                                   ],
                                 ),
                               ),
-                              const Gap(8),
+                              const Gap(6),
                               Text(
                                 money.format(amount),
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
+                                  fontSize: 13,
                                 ),
                               ),
-                              const Gap(8),
+                              const Gap(6),
                               AppBadge(
                                 dense: true,
                                 label: _paymentStatus(status),
                                 tone: _paymentTone(status),
                               ),
-                              if (canCancel && status != 'cancelled') ...[
-                                const Gap(4),
+                              if (canRemind)
+                                _YazilimIconButton(
+                                  tooltip: 'Hatırlat',
+                                  icon: AppPhosphorIcons.bell,
+                                  size: 28,
+                                  iconSize: 15,
+                                  onPressed: () => _remindPayment(payment),
+                                ),
+                              if (canDrop)
                                 _YazilimIconButton(
                                   tooltip: 'Listeden çıkar',
                                   icon: Icons.close,
+                                  size: 28,
+                                  iconSize: 15,
                                   onPressed: () => _cancelPayment(payment),
                                 ),
-                              ],
                             ],
                           ),
                         ),
@@ -496,6 +516,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   chip('Başarısız', _paymentFilter == 'failed', () {
                     setState(() => _paymentFilter = 'failed');
                   }),
+                  chip('Tahsil', _paymentFilter == 'paid', () {
+                    setState(() => _paymentFilter = 'paid');
+                  }),
                   chip('İptal', _paymentFilter == 'cancelled', () {
                     setState(() => _paymentFilter = 'cancelled');
                   }),
@@ -506,6 +529,77 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         ],
       ),
     );
+  }
+
+  String _paymentMeta(Map<String, dynamic> payment) {
+    final status = (payment['status'] ?? '').toString();
+    if (status == 'paid') {
+      final when = _shortWhen(payment['paid_at']);
+      return when.isEmpty ? 'Tahsil edildi' : 'Tahsil edildi · $when';
+    }
+    final reminded = _shortWhen(payment['reminded_at']);
+    final message = (payment['response_message'] ?? '').toString().trim();
+    if (reminded.isNotEmpty && message.isNotEmpty) {
+      return 'Hatırlatıldı $reminded · $message';
+    }
+    if (reminded.isNotEmpty) return 'Hatırlatıldı · $reminded';
+    return message;
+  }
+
+  String _shortWhen(dynamic value) {
+    final parsed = DateTime.tryParse('${value ?? ''}');
+    if (parsed == null) return '';
+    final local = parsed.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.day)}.${two(local.month)} ${two(local.hour)}:${two(local.minute)}';
+  }
+
+  Future<void> _remindPayment(Map<String, dynamic> payment) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hatırlatma gönder'),
+        content: Text(
+          '${payment['customer_name'] ?? 'Müşteri'} için ödeme maili tekrar gönderilsin mi?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Gönder'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      final data = await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'remind'},
+        body: {'paymentId': '${payment['id']}'},
+      );
+      if (!mounted) return;
+      final emailed = (data?['emailed'] ?? '').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            emailed.isEmpty
+                ? 'Hatırlatma gönderildi.'
+                : 'Hatırlatma $emailed adresine gönderildi.',
+          ),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Hatırlatma gönderilemedi: $error')),
+      );
+    }
   }
 
   Future<void> _cancelPayment(Map<String, dynamic> payment) async {
@@ -650,7 +744,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
 
   String _paymentStatus(String status) {
     return switch (status) {
-      'paid' => 'Tahsil',
+      'paid' => 'Tahsil edildi',
       'awaiting_3d' => '3D',
       'failed' => 'Başarısız',
       'cancelled' => 'İptal',
@@ -993,11 +1087,15 @@ class _YazilimIconButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    this.size = 36,
+    this.iconSize = 20,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback? onPressed;
+  final double size;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1014,9 +1112,9 @@ class _YazilimIconButton extends StatelessWidget {
             customBorder: const CircleBorder(),
             onTap: onPressed,
             child: SizedBox(
-              width: 36,
-              height: 36,
-              child: Icon(icon, size: 20, color: color),
+              width: size,
+              height: size,
+              child: Icon(icon, size: iconSize, color: color),
             ),
           ),
         ),
