@@ -768,8 +768,19 @@ async function handleCrm(req, res) {
     if (parsed.grandTotal <= 0) return badRequest(req, res, 'Fatura tutarı geçersiz.');
     const customer = await loadCustomerContact(customerId);
     if (!customer) return badRequest(req, res, 'Cari bulunamadı.');
-    const email = String(customer.email || '').trim();
+    const submittedEmail = String(body.customer_email || body.customerEmail || '').trim();
+    const email = submittedEmail || String(customer.email || '').trim();
+    if (!email.includes('@') || email.startsWith('@') || email.endsWith('@') || /\s/.test(email)) {
+      return badRequest(req, res, 'Geçerli bir e-posta gerekli.');
+    }
     const phone = String(customer.phone || '').trim();
+    const storedEmail = String(customer.email || '').trim();
+    if (email.toLowerCase() !== storedEmail.toLowerCase()) {
+      await query(`update public.customers set email = $2 where id = $1`, [
+        customer.id,
+        email,
+      ]);
+    }
     if (invoiceId) {
       const current = await loadYazilimInvoice(invoiceId, false);
       if (!current) return badRequest(req, res, 'Fatura bulunamadı.');

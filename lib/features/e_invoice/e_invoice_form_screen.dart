@@ -160,6 +160,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
 
   double? _yazilimCustomerOpen;
   String? _yazilimOpenCustomerId;
+  final _customerEmailController = TextEditingController();
 
   double get _subtotal =>
       _items.fold(0, (sum, item) => sum + item.subtotal(_pricesIncludeVat));
@@ -177,6 +178,9 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     final invoice = widget.initialInvoice;
     if (invoice != null) {
       _customerId = invoice.customerId;
+      if (_yazilimMode) {
+        _customerEmailController.text = (invoice.customerEmail ?? '').trim();
+      }
       _invoiceDate = normalizeAppDate(invoice.invoiceDate);
       _dueDate = invoice.dueDate == null
           ? null
@@ -213,6 +217,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     if (_yazilimMode && _customerId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _refreshYazilimCustomerOpen(_customerId);
+        _fillYazilimEmailFromCustomer();
       });
     }
   }
@@ -250,6 +255,101 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
         _yazilimOpenCustomerId = customerId;
       });
     }
+  }
+
+  void _selectCustomer(Customer? customer) {
+    setState(() {
+      _customerId = customer?.id;
+      if (_yazilimMode) {
+        _customerEmailController.text = (customer?.email ?? '').trim();
+      }
+    });
+    _refreshYazilimCustomerOpen(customer?.id);
+  }
+
+  Future<void> _fillYazilimEmailFromCustomer() async {
+    if (!_yazilimMode || _customerEmailController.text.trim().isNotEmpty) {
+      return;
+    }
+    final customerId = _customerId;
+    if (customerId == null || customerId.isEmpty) return;
+    final customers = await ref.read(customersLookupProvider.future);
+    if (!mounted || _customerEmailController.text.trim().isNotEmpty) return;
+    for (final customer in customers) {
+      if (customer.id != customerId) continue;
+      final email = (customer.email ?? '').trim();
+      if (email.isEmpty) return;
+      setState(() => _customerEmailController.text = email);
+      return;
+    }
+  }
+
+  bool _isValidEmail(String value) {
+    final email = value.trim();
+    return email.contains('@') &&
+        !email.startsWith('@') &&
+        !email.endsWith('@') &&
+        !email.contains(' ');
+  }
+
+  Future<String?> _ensureYazilimEmail() async {
+    var email = _customerEmailController.text.trim();
+    if (_isValidEmail(email)) return email;
+    final controller = TextEditingController(text: email);
+    final asked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('E-posta'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.emailAddress,
+            decoration: const InputDecoration(
+              labelText: 'Cari e-posta',
+              hintText: 'odeme@firma.com',
+            ),
+            onSubmitted: (value) {
+              final next = value.trim();
+              if (!_isValidEmail(next)) return;
+              Navigator.of(dialogContext).pop(next);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final next = controller.text.trim();
+                if (!_isValidEmail(next)) return;
+                Navigator.of(dialogContext).pop(next);
+              },
+              child: const Text('Kullan'),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+    if (!mounted || asked == null) return null;
+    final next = asked.trim();
+    if (!_isValidEmail(next)) return null;
+    setState(() => _customerEmailController.text = next);
+    return next;
+  }
+
+  Widget _yazilimEmailField() {
+    return TextField(
+      controller: _customerEmailController,
+      keyboardType: TextInputType.emailAddress,
+      decoration: const InputDecoration(
+        labelText: 'E-posta',
+        hintText: 'Kayıtlı e-posta yoksa kayıtta sorulur',
+        helperText: 'Ödeme linki bu adrese gider. Değiştirirseniz cari kartına da yazılır.',
+      ),
+    );
   }
 
   Future<void> _loadRates() async {
@@ -328,6 +428,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
   @override
   void dispose() {
     _notesController.dispose();
+    _customerEmailController.dispose();
     _irsaliyeNoController.dispose();
     _poNumberController.dispose();
     _exchangeRateController.dispose();
@@ -531,10 +632,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                           dueDate: _dueDate,
                           currency: _currency,
                           exchangeRateController: _exchangeRateController,
-                          onCustomerSelected: (customer) {
-                            setState(() => _customerId = customer?.id);
-                            _refreshYazilimCustomerOpen(customer?.id);
-                          },
+                          onCustomerSelected: _selectCustomer,
+                          customerEmailController: _yazilimMode
+                              ? _customerEmailController
+                              : null,
                           onCreateCustomer: _createCustomer,
                           onInvoiceDateChanged: (value) => setState(
                             () => _invoiceDate = normalizeAppDate(value),
@@ -645,16 +746,17 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                                 customers: customers,
                                 selectedCustomerId: _customerId,
                                 label: _isSales ? 'Müşteri' : 'Tedarikçi',
-                                onSelected: (customer) {
-                                  setState(() => _customerId = customer?.id);
-                                  _refreshYazilimCustomerOpen(customer?.id);
-                                },
+                                onSelected: _selectCustomer,
                                 onCreateNew: _createCustomer,
                               ),
                               loading: () => const LinearProgressIndicator(),
                               error: (_, _) =>
                                   const Text('Cari listesi yüklenemedi.'),
                             ),
+                            if (_yazilimMode) ...[
+                              const Gap(10),
+                              _yazilimEmailField(),
+                            ],
                             const Gap(10),
                             Row(
                               children: [
@@ -900,6 +1002,11 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
       _showMessage('Cari seçin.');
       return;
     }
+    String? yazilimEmail;
+    if (_yazilimMode) {
+      yazilimEmail = await _ensureYazilimEmail();
+      if (!mounted || yazilimEmail == null) return;
+    }
     final validItems = _items
         .where((item) => item.description.isNotEmpty && item.quantity > 0)
         .toList(growable: false);
@@ -942,6 +1049,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                 widget.yazilimEditId!.isNotEmpty)
               'id': widget.yazilimEditId,
             'customer_id': _customerId,
+            'customer_email': yazilimEmail,
             'status': status,
             'currency': _currency,
             'exchange_rate': _currency == 'TRY' ? 1 : _exchangeRate,
@@ -967,6 +1075,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
           },
         );
         if (!mounted) return;
+        ref.invalidate(customersLookupProvider);
         _showMessage(
           status == 'draft'
               ? 'Yazılım faturası taslak olarak kaydedildi.'
@@ -1219,6 +1328,7 @@ class _DesktopInvoiceTop extends StatelessWidget {
     required this.currency,
     required this.exchangeRateController,
     required this.onCustomerSelected,
+    this.customerEmailController,
     required this.onCreateCustomer,
     required this.onInvoiceDateChanged,
     required this.onDueDateChanged,
@@ -1234,6 +1344,7 @@ class _DesktopInvoiceTop extends StatelessWidget {
   final String currency;
   final TextEditingController exchangeRateController;
   final ValueChanged<Customer?> onCustomerSelected;
+  final TextEditingController? customerEmailController;
   final Future<Customer?> Function() onCreateCustomer;
   final ValueChanged<DateTime> onInvoiceDateChanged;
   final ValueChanged<DateTime?> onDueDateChanged;
@@ -1325,6 +1436,20 @@ class _DesktopInvoiceTop extends StatelessWidget {
                               error: (_, _) =>
                                   const Text('Cari listesi yüklenemedi.'),
                             ),
+                            if (customerEmailController != null) ...[
+                              const Gap(10),
+                              TextField(
+                                controller: customerEmailController,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: const InputDecoration(
+                                  labelText: 'E-posta',
+                                  hintText:
+                                      'Kayıtlı e-posta yoksa kayıtta sorulur',
+                                  helperText:
+                                      'Ödeme linki bu adrese gider. Değiştirirseniz cari kartına da yazılır.',
+                                ),
+                              ),
+                            ],
                             const Gap(10),
                             DropdownButtonFormField<String>(
                               initialValue: 'Pesin',
