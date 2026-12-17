@@ -252,9 +252,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       compactHeader: false,
       actions: [
         if (widget.section == 'fatura')
-          FilledButton(
+            FilledButton(
             onPressed: _loading ? null : _openNewInvoice,
-            child: const Text('Yeni fatura'),
+            child: const Text('+ Yeni fatura'),
           ),
       ],
       body: _loading
@@ -332,34 +332,35 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final page = _invoicePage.clamp(1, pageCount);
     final start = (page - 1) * _invoicePageSize;
     final slice = invoices.skip(start).take(_invoicePageSize).toList();
-    return Column(
+    return ColoredBox(
+      color: _Erp.canvas,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
         const Gap(12),
         Expanded(
-          child: DecoratedBox(
-            decoration: _erpPanel(),
-            child: Column(
-              children: [
-                _invoiceTableHeader(),
-                Expanded(
-                  child: slice.isEmpty
-                      ? _erpEmpty(
-                          widget.section == 'acik'
-                              ? 'Açık fatura bulunamadı'
-                              : 'Fatura bulunamadı',
-                          'Filtreleri temizleyin veya yeni fatura oluşturun.',
-                        )
-                      : ListView.builder(
-                          itemCount: slice.length,
-                          itemBuilder: (context, index) {
-                            final invoice = slice[index];
-                            return _invoiceTableRow(invoice, money);
-                          },
-                        ),
-                ),
-                _erpPager(
+          child: _erpSheet(
+            columns: const [
+              _ErpColumn('Fatura No', 148),
+              _ErpColumn('Cari', 220, flex: 1),
+              _ErpColumn('Fatura Tarihi', 118),
+              _ErpColumn('Açıklama', 180, flex: 1),
+              _ErpColumn('Para Birimi', 96),
+              _ErpColumn('Toplam', 112, end: true),
+              _ErpColumn('Kalan', 112, end: true),
+              _ErpColumn('Durum', 108),
+              _ErpColumn('E-fatura', 140),
+              _ErpColumn('İşlem', 88),
+            ],
+            rows: [
+              for (final invoice in slice) _invoiceCells(invoice, money),
+            ],
+            emptyTitle: widget.section == 'acik'
+                ? 'Açık fatura bulunamadı'
+                : 'Fatura bulunamadı',
+            emptyDescription: 'Filtreleri temizleyin veya yeni fatura oluşturun.',
+            pager: _erpPager(
                   total: invoices.length,
                   page: page,
                   pageCount: pageCount,
@@ -370,11 +371,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   }),
                   onPage: (value) => setState(() => _invoicePage = value),
                 ),
-              ],
-            ),
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -383,12 +383,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       decoration: _erpPanel(),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.end,
+        child: Column(
           children: [
-            _erpLabeled(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+            Expanded(
+              flex: 2,
+              child: _erpLabeled(
               'Cari, fatura no veya açıklama',
               TextField(
                 controller: _queryController,
@@ -396,14 +398,18 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 decoration: _erpField(hint: 'Ara...'),
                 onSubmitted: (_) => _applyInvoiceFilters(),
               ),
-              width: 260,
+              width: null,
             ),
-            _erpLabeled(
+            ),
+            const Gap(8),
+            Expanded(child: _erpLabeled(
               'Durum',
               DropdownButtonFormField<String>(
                 key: ValueKey('inv-status-$_statusDraft'),
                 initialValue: _statusDraft,
+                isExpanded: true,
                 isDense: true,
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: _Erp.muted),
                 decoration: _erpField(),
                 items: const [
                   DropdownMenuItem(value: 'all', child: Text('Tümü')),
@@ -418,13 +424,18 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   setState(() => _statusDraft = value);
                 },
               ),
+              width: null,
             ),
-            _erpLabeled(
+            ),
+            const Gap(8),
+            Expanded(child: _erpLabeled(
               'E-fatura',
               DropdownButtonFormField<String>(
                 key: ValueKey('inv-pdf-$_pdfDraft'),
                 initialValue: _pdfDraft,
+                isExpanded: true,
                 isDense: true,
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: _Erp.muted),
                 decoration: _erpField(),
                 items: const [
                   DropdownMenuItem(value: 'all', child: Text('Tümü')),
@@ -436,7 +447,15 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   setState(() => _pdfDraft = value);
                 },
               ),
+              width: null,
             ),
+            ),
+              ],
+            ),
+            const Gap(8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
             _erpDateField('Fatura tarihi (başlangıç)', _invoiceFromDraft, () {
               _pickInvoiceDate(start: true);
             }),
@@ -448,7 +467,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               DropdownButtonFormField<String>(
                 key: ValueKey('inv-sort-$_invoiceSortDraft'),
                 initialValue: _invoiceSortDraft,
+                isExpanded: true,
                 isDense: true,
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: _Erp.muted),
                 decoration: _erpField(),
                 items: const [
                   DropdownMenuItem(value: 'new', child: Text('Tarih (yeni)')),
@@ -470,37 +491,15 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
             _erpApply(_applyInvoiceFilters),
             _erpClear(_clearInvoiceFilters),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _invoiceTableHeader() {
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(
-        color: _Erp.mutedBg,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-        border: Border(bottom: BorderSide(color: _Erp.divider)),
-      ),
-      child: Row(
-        children: [
-          _erpHead('Fatura', 2),
-          _erpHead('Cari', 3),
-          _erpHead('Tarih', 2),
-          _erpHead('Tutar', 2, end: true),
-          _erpHead('Kalan', 2, end: true),
-          _erpHead('Durum', 2),
-          _erpHead('E-fatura', 2),
-          _erpHead('İşlem', 2),
-        ],
-      ),
-    );
-  }
-
-  Widget _invoiceTableRow(Map<String, dynamic> invoice, NumberFormat money) {
+  List<Widget> _invoiceCells(Map<String, dynamic> invoice, NumberFormat money) {
     final total = double.tryParse('${invoice['grand_total']}') ?? 0;
     final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
     final open = total - paid;
@@ -509,117 +508,62 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final official = (invoice['external_invoice_number'] ?? '').toString().trim();
     final when = _invoiceDate(invoice);
     final canPay = open > 0.009;
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: _Erp.divider)),
+    final description = (invoice['description'] ?? '').toString().trim();
+    final currency = (invoice['currency'] ?? 'TRY').toString();
+    return [
+      _erpTd((invoice['invoice_number'] ?? '—').toString(), strong: true),
+      _erpTd((invoice['customer_name'] ?? '—').toString()),
+      _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
+      _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary),
+      _erpTd(currency, color: _Erp.secondary),
+      _erpTd(money.format(total), strong: true, end: true),
+      _erpTd(
+        money.format(open < 0 ? 0 : open),
+        strong: true,
+        end: true,
+        color: open > 0.009 ? _Erp.warningText : _Erp.successText,
       ),
-      child: Row(
+      _erpBadge(_invoiceStatus(status), _invoiceToneName(status)),
+      hasPdf
+          ? _erpBadge(official.isEmpty ? 'Var' : official, 'success')
+          : _erpTd('—', color: _Erp.muted),
+      Row(
         children: [
-          _erpCell(
-            Text(
-              (invoice['invoice_number'] ?? '—').toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-            2,
-          ),
-          _erpCell(
-            Text(
-              (invoice['customer_name'] ?? '—').toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13),
-            ),
-            3,
-          ),
-          _erpCell(
-            Text(
-              when == null ? '—' : _dateLabel(when),
-              style: const TextStyle(fontSize: 13),
-            ),
-            2,
-          ),
-          _erpCell(
-            Text(
-              money.format(total),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-            2,
-            end: true,
-          ),
-          _erpCell(
-            Text(
-              money.format(open < 0 ? 0 : open),
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: open > 0.009 ? _Erp.warningText : _Erp.successText,
+          _paymentLink('Aç', () => _openEditInvoice('${invoice['id']}')),
+          PopupMenuButton<String>(
+            tooltip: 'Diğer',
+            padding: EdgeInsets.zero,
+            iconSize: 18,
+            onSelected: (value) {
+              switch (value) {
+                case 'copy':
+                  _copyInvoice('${invoice['id']}');
+                case 'pdf':
+                  _uploadPdf(invoice);
+                case 'link':
+                  if (canPay) _createLink('${invoice['id']}');
+                case 'mail':
+                  if (canPay) _sendMail('${invoice['id']}');
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
+              const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
+              PopupMenuItem(
+                value: 'link',
+                enabled: canPay,
+                child: const Text('Ödeme linki'),
               ),
-            ),
-            2,
-            end: true,
-          ),
-          _erpCell(
-            _erpBadge(_invoiceStatus(status), _invoiceToneName(status)),
-            2,
-          ),
-          _erpCell(
-            Text(
-              hasPdf ? (official.isEmpty ? 'Var' : official) : 'Yok',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: hasPdf ? _Erp.successText : _Erp.muted,
+              PopupMenuItem(
+                value: 'mail',
+                enabled: canPay,
+                child: const Text('Mail'),
               ),
-            ),
-            2,
-          ),
-          _erpCell(
-            Row(
-              children: [
-                _paymentLink('Aç', () => _openEditInvoice('${invoice['id']}')),
-                PopupMenuButton<String>(
-                  tooltip: 'Diğer',
-                  padding: EdgeInsets.zero,
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'copy':
-                        _copyInvoice('${invoice['id']}');
-                      case 'pdf':
-                        _uploadPdf(invoice);
-                      case 'link':
-                        if (canPay) _createLink('${invoice['id']}');
-                      case 'mail':
-                        if (canPay) _sendMail('${invoice['id']}');
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
-                    const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
-                    PopupMenuItem(
-                      value: 'link',
-                      enabled: canPay,
-                      child: const Text('Ödeme linki'),
-                    ),
-                    PopupMenuItem(
-                      value: 'mail',
-                      enabled: canPay,
-                      child: const Text('Mail'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            2,
+            ],
           ),
         ],
       ),
-    );
+    ];
   }
 
   String _invoiceStatus(String status) {
@@ -758,68 +702,46 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final page = _paymentPage.clamp(1, pageCount);
     final start = (page - 1) * _paymentPageSize;
     final slice = payments.skip(start).take(_paymentPageSize).toList();
-    return Column(
+    return ColoredBox(
+      color: _Erp.canvas,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _paymentFilterBar(canAct),
         const Gap(12),
         Expanded(
-          child: DecoratedBox(
-            decoration: _erpPanel(),
-            child: Column(
-              children: [
-                _paymentTableHeader(),
-                Expanded(
-                  child: slice.isEmpty
-                      ? _paymentEmpty()
-                      : ListView.builder(
-                          itemCount: slice.length,
-                          itemBuilder: (context, index) {
-                            return _paymentTableRow(
-                              slice[index],
-                              money,
-                              canAct,
-                            );
-                          },
-                        ),
-                ),
-                _erpPager(
-                  total: payments.length,
-                  page: page,
-                  pageCount: pageCount,
-                  pageSize: _paymentPageSize,
-                  onPageSize: (value) => setState(() {
-                    _paymentPageSize = value;
-                    _paymentPage = 1;
-                  }),
-                  onPage: (value) => setState(() => _paymentPage = value),
-                ),
-              ],
+          child: _erpSheet(
+            columns: const [
+              _ErpColumn('Cari', 240, flex: 1),
+              _ErpColumn('Fatura No', 140),
+              _ErpColumn('Tarih', 118),
+              _ErpColumn('Tutar', 112, end: true),
+              _ErpColumn('Para Birimi', 96),
+              _ErpColumn('Durum', 130),
+              _ErpColumn('Not', 240, flex: 1),
+              _ErpColumn('İşlem', 150),
+            ],
+            rows: [
+              for (final payment in slice) _paymentCells(payment, money, canAct),
+            ],
+            emptyTitle: widget.section == 'tahsilat'
+                ? 'Tahsilat bulunamadı'
+                : 'Ödeme bulunamadı',
+            emptyDescription: 'Filtreleri temizleyin veya yeni ödeme linki oluşturun.',
+            pager: _erpPager(
+              total: payments.length,
+              page: page,
+              pageCount: pageCount,
+              pageSize: _paymentPageSize,
+              onPageSize: (value) => setState(() {
+                _paymentPageSize = value;
+                _paymentPage = 1;
+              }),
+              onPage: (value) => setState(() => _paymentPage = value),
             ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _paymentEmpty() {
-    final title = widget.section == 'tahsilat'
-        ? 'Tahsilat bulunamadı'
-        : 'Ödeme bulunamadı';
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
-          const Gap(6),
-          Text(
-            'Filtreleri temizleyin veya yeni ödeme linki oluşturun.',
-            style: GoogleFonts.inter(color: _Erp.muted, fontSize: 13),
-          ),
-        ],
       ),
     );
   }
@@ -827,7 +749,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   Widget _paymentFilterBar(bool canAct) {
     InputDecoration fieldDecoration({String? hint}) => _erpField(hint: hint);
 
-    Widget labeled(String label, Widget child, {double width = 180}) {
+    Widget labeled(String label, Widget child, {double? width = 180}) {
       return _erpLabeled(label, child, width: width);
     }
 
@@ -839,12 +761,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       decoration: _erpPanel(),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.end,
+        child: Column(
           children: [
-            labeled(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+            Expanded(
+              flex: 2,
+              child: labeled(
               'Cari, fatura veya banka mesajı',
               TextField(
                 controller: _queryController,
@@ -852,15 +776,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 decoration: fieldDecoration(hint: 'Ara...'),
                 onSubmitted: (_) => _applyPaymentFilters(),
               ),
-              width: 260,
+              width: null,
             ),
-            if (canAct)
-              labeled(
+            ),
+            if (canAct) ...[
+            const Gap(8),
+            Expanded(
+              child: labeled(
                 'Durum',
                 DropdownButtonFormField<String>(
                   key: ValueKey('pay-status-$_paymentStatusDraft'),
                   initialValue: _paymentStatusDraft,
-                  isDense: true,
+                  isExpanded: true,
+                isDense: true,
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: _Erp.muted),
                   decoration: fieldDecoration(),
                   items: const [
                     DropdownMenuItem(value: 'active', child: Text('Sayfada')),
@@ -876,7 +805,16 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                     setState(() => _paymentStatusDraft = value);
                   },
                 ),
+                width: null,
               ),
+            ),
+            ],
+              ],
+            ),
+            const Gap(8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
             dateField('Tarih (başlangıç)', _paymentFromDraft, () {
               _pickPaymentDate(start: true);
             }),
@@ -888,7 +826,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               DropdownButtonFormField<String>(
                 key: ValueKey('pay-sort-$_paymentSortDraft'),
                 initialValue: _paymentSortDraft,
+                isExpanded: true,
                 isDense: true,
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: _Erp.muted),
                 decoration: fieldDecoration(),
                 items: const [
                   DropdownMenuItem(value: 'new', child: Text('Tarih (yeni)')),
@@ -910,51 +850,15 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
             _erpApply(_applyPaymentFilters),
             _erpClear(_clearPaymentFilters),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _paymentTableHeader() {
-    Widget cell(String label, int flex, {bool end = false}) {
-      return Expanded(
-        flex: flex,
-        child: Text(
-          label,
-          textAlign: end ? TextAlign.end : TextAlign.start,
-          style: GoogleFonts.inter(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: _Erp.secondary,
-            height: 1.25,
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(
-        color: _Erp.mutedBg,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-        border: Border(bottom: BorderSide(color: _Erp.divider)),
-      ),
-      child: Row(
-        children: [
-          cell('Cari', 4),
-          cell('Fatura', 2),
-          cell('Tutar', 2, end: true),
-          cell('Durum', 2),
-          cell('Not', 4),
-          cell('İşlem', 2),
-        ],
-      ),
-    );
-  }
-
-  Widget _paymentTableRow(
+  List<Widget> _paymentCells(
     Map<String, dynamic> payment,
     NumberFormat money,
     bool canAct,
@@ -962,84 +866,26 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final status = (payment['status'] ?? '').toString();
     final amount = (int.tryParse('${payment['amount_minor']}') ?? 0) / 100;
     final canRemind = canAct && status != 'paid' && status != 'cancelled';
-    final canDrop = canRemind;
-    Widget cell(Widget child, int flex, {bool end = false}) {
-      return Expanded(
-        flex: flex,
-        child: Align(
-          alignment: end ? Alignment.centerRight : Alignment.centerLeft,
-          child: child,
-        ),
-      );
-    }
-
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: _Erp.divider)),
-      ),
-      child: Row(
-        children: [
-          cell(
-            Text(
-              (payment['customer_name'] ?? '—').toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13),
-            ),
-            4,
-          ),
-          cell(
-            Text(
-              (payment['invoice_number'] ?? '—').toString(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            2,
-          ),
-          cell(
-            Text(
-              money.format(amount),
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-            2,
-            end: true,
-          ),
-          cell(
-            _erpBadge(_paymentStatus(status), _paymentToneName(status)),
-            2,
-          ),
-          cell(
-            Text(
-              _paymentMeta(payment).isEmpty ? '—' : _paymentMeta(payment),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: status == 'paid' ? _Erp.successText : _Erp.muted,
-                fontWeight: status == 'paid' ? FontWeight.w700 : FontWeight.w500,
-              ),
-            ),
-            4,
-          ),
-          cell(
-            Row(
+    final when = _paymentDate(payment);
+    final note = _paymentMeta(payment);
+    final currency = (payment['currency'] ?? 'TRY').toString();
+    return [
+      _erpTd((payment['customer_name'] ?? '—').toString()),
+      _erpTd((payment['invoice_number'] ?? '—').toString(), strong: true),
+      _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
+      _erpTd(money.format(amount), strong: true, end: true),
+      _erpTd(currency, color: _Erp.secondary),
+      _erpBadge(_paymentStatus(status), _paymentToneName(status)),
+      _erpTd(note.isEmpty ? '—' : note, color: status == 'paid' ? _Erp.successText : _Erp.secondary),
+      canRemind
+          ? Row(
               children: [
-                if (canRemind)
-                  _paymentLink('Hatırlat', () => _remindPayment(payment)),
-                if (canDrop)
-                  _paymentLink('Çıkar', () => _cancelPayment(payment)),
-                if (!canRemind && !canDrop)
-                  Text('—', style: GoogleFonts.inter(color: _Erp.muted, fontSize: 13)),
+                _paymentLink('Hatırlat', () => _remindPayment(payment)),
+                _paymentLink('Çıkar', () => _cancelPayment(payment)),
               ],
-            ),
-            2,
-          ),
-        ],
-      ),
-    );
+            )
+          : _erpTd('—', color: _Erp.muted),
+    ];
   }
 
   Widget _paymentLink(String label, VoidCallback? onPressed) {
@@ -1127,6 +973,141 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       color: _Erp.surface,
       border: Border.all(color: _Erp.border),
       borderRadius: BorderRadius.circular(12),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x0F0F172A),
+          blurRadius: 2,
+          offset: Offset(0, 1),
+        ),
+      ],
+    );
+  }
+
+  Widget _erpTd(
+    String text, {
+    bool strong = false,
+    bool end = false,
+    Color? color,
+  }) {
+    return Text(
+      text,
+      textAlign: end ? TextAlign.end : TextAlign.start,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: GoogleFonts.inter(
+        fontSize: 13,
+        fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+        color: color ?? _Erp.text,
+        height: 1.2,
+      ),
+    );
+  }
+
+  Widget _erpSheet({
+    required List<_ErpColumn> columns,
+    required List<List<Widget>> rows,
+    required String emptyTitle,
+    required String emptyDescription,
+    required Widget pager,
+  }) {
+    return DecoratedBox(
+      decoration: _erpPanel(),
+      child: Column(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final base = columns.fold<double>(0, (sum, column) => sum + column.width);
+                final extra = (constraints.maxWidth - base).clamp(0, 4000).toDouble();
+                final flexSum = columns.fold<int>(0, (sum, column) => sum + column.flex);
+                final widths = [
+                  for (final column in columns)
+                    column.width + (flexSum == 0 ? 0 : extra * column.flex / flexSum),
+                ];
+                final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
+                Widget line(List<Widget> cells, {required bool header}) {
+                  return SizedBox(
+                    height: 36,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < columns.length; i++)
+                          SizedBox(
+                            width: widths[i],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              child: Align(
+                                alignment: columns[i].end
+                                    ? Alignment.centerRight
+                                    : Alignment.centerLeft,
+                                child: header
+                                    ? Text(
+                                        columns[i].title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: columns[i].end
+                                            ? TextAlign.end
+                                            : TextAlign.start,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: _Erp.secondary,
+                                        ),
+                                      )
+                                    : cells[i],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }
+
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: tableWidth < constraints.maxWidth
+                        ? constraints.maxWidth
+                        : tableWidth,
+                    child: Column(
+                      children: [
+                        DecoratedBox(
+                          decoration: const BoxDecoration(
+                            color: _Erp.mutedBg,
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(12),
+                            ),
+                            border: Border(bottom: BorderSide(color: _Erp.divider)),
+                          ),
+                          child: line(const [], header: true),
+                        ),
+                        Expanded(
+                          child: rows.isEmpty
+                              ? _erpEmpty(emptyTitle, emptyDescription)
+                              : ListView.builder(
+                                  itemCount: rows.length,
+                                  itemBuilder: (context, index) {
+                                    return DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: _Erp.surface,
+                                        border: const Border(
+                                          bottom: BorderSide(color: _Erp.divider),
+                                        ),
+                                      ),
+                                      child: line(rows[index], header: false),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          pager,
+        ],
+      ),
     );
   }
 
@@ -1152,10 +1133,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
-  Widget _erpLabeled(String label, Widget child, {double width = 180}) {
-    return SizedBox(
-      width: width,
-      child: Column(
+  Widget _erpLabeled(String label, Widget child, {double? width = 180}) {
+    final field = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
@@ -1170,8 +1149,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           const Gap(4),
           child,
         ],
-      ),
-    );
+      );
+    if (width == null) return field;
+    return SizedBox(width: width, child: field);
   }
 
   Widget _erpDateField(String label, DateTime? value, VoidCallback onPick) {
@@ -1196,34 +1176,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _erpHead(String label, int flex, {bool end = false}) {
-    return Expanded(
-      flex: flex,
-      child: Text(
-        label,
-        textAlign: end ? TextAlign.end : TextAlign.start,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: GoogleFonts.inter(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: _Erp.secondary,
-          height: 1.25,
-        ),
-      ),
-    );
-  }
-
-  Widget _erpCell(Widget child, int flex, {bool end = false}) {
-    return Expanded(
-      flex: flex,
-      child: Align(
-        alignment: end ? Alignment.centerRight : Alignment.centerLeft,
-        child: child,
       ),
     );
   }
@@ -1340,7 +1292,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           OutlinedButton(
             style: outline,
             onPressed: page <= 1 ? null : () => onPage(page - 1),
-            child: const Text('Önceki'),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.chevron_left, size: 16),
+                SizedBox(width: 2),
+                Text('Önceki'),
+              ],
+            ),
           ),
           const Gap(6),
           Container(
@@ -1364,7 +1323,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           OutlinedButton(
             style: outline,
             onPressed: page >= pageCount ? null : () => onPage(page + 1),
-            child: const Text('Sonraki'),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Sonraki'),
+                SizedBox(width: 2),
+                Icon(Icons.chevron_right, size: 16),
+              ],
+            ),
           ),
         ],
       ),
@@ -1603,7 +1569,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   }
 }
 
+class _ErpColumn {
+  const _ErpColumn(this.title, this.width, {this.end = false, this.flex = 0});
+
+  final String title;
+  final double width;
+  final bool end;
+  final int flex;
+}
+
 class _Erp {
+  static const canvas = Color(0xFFF4F6F9);
   static const text = Color(0xFF0F172A);
   static const secondary = Color(0xFF475569);
   static const muted = Color(0xFF64748B);
