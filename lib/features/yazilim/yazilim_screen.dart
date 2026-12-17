@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -211,8 +214,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return AppPageLayout(
       title: _title,
       subtitle: _mode == 'live'
-          ? 'Microvise Yazılım · Kuveyt Türk'
-          : 'Microvise Yazılım · Kuveyt Türk test',
+          ? 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir'
+          : 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir · test',
       compactHeader: false,
       actions: [
         if (widget.section == 'fatura')
@@ -257,13 +260,34 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 '${invoice['description'] ?? ''} · $status · ${money.format(open > 0 ? open : total)}',
                 style: TextStyle(color: AppTheme.textMuted),
               ),
-              if (open > 0.009) ...[
-                const Gap(8),
-                OutlinedButton(
-                  onPressed: () => _createLink('${invoice['id']}'),
-                  child: const Text('Kuveyt Türk ödeme linki'),
+              if (_hasPdf(invoice)) ...[
+                const Gap(4),
+                Text(
+                  'Kıbrıs e-fatura: ${invoice['external_invoice_number'] ?? invoice['external_pdf_name'] ?? 'yüklü'}',
+                  style: TextStyle(color: AppTheme.textMuted),
                 ),
               ],
+              const Gap(8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _uploadPdf(invoice),
+                    child: Text(_hasPdf(invoice) ? 'E-faturayı değiştir' : 'Kıbrıs e-faturası yükle'),
+                  ),
+                  if (open > 0.009) ...[
+                    OutlinedButton(
+                      onPressed: () => _createLink('${invoice['id']}'),
+                      child: const Text('Ödeme linki'),
+                    ),
+                    FilledButton(
+                      onPressed: () => _sendMail('${invoice['id']}'),
+                      child: const Text('Mail + e-fatura'),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
         );
@@ -309,6 +333,105 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         );
       },
     );
+  }
+
+  bool _hasPdf(Map<String, dynamic> invoice) {
+    final value = invoice['has_external_pdf'];
+    return value == true || value == 't' || value == 'true';
+  }
+
+  Future<void> _uploadPdf(Map<String, dynamic> invoice) async {
+    final number = TextEditingController(
+      text: (invoice['external_invoice_number'] ?? '').toString(),
+    );
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Kıbrıs e-faturası'),
+        content: SizedBox(
+          width: 420,
+          child: TextField(
+            controller: number,
+            decoration: const InputDecoration(
+              labelText: 'E-fatura no',
+              hintText: 'Diğer sistemdeki numara',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('PDF seç'),
+          ),
+        ],
+      ),
+    );
+    final official = number.text.trim();
+    number.dispose();
+    if (accepted != true || !mounted) return;
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf'],
+      withData: true,
+    );
+    final file = picked?.files.single;
+    final bytes = file?.bytes;
+    if (file == null || bytes == null || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'upload'},
+        body: {
+          'invoiceId': '${invoice['id']}',
+          'filename': file.name,
+          'externalInvoiceNumber': official,
+          'pdfBase64': base64Encode(bytes),
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kıbrıs e-faturası yüklendi.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('E-fatura yüklenemedi: $error')),
+      );
+    }
+  }
+
+  Future<void> _sendMail(String invoiceId) async {
+    final api = ref.read(apiClientProvider);
+    try {
+      final data = await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'mail'},
+        body: {'invoiceId': invoiceId},
+      );
+      if (!mounted) return;
+      final emailed = (data?['emailed'] ?? '').toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            emailed.isEmpty
+                ? 'Ödeme maili gönderildi.'
+                : 'Ödeme linki ve e-fatura $emailed adresine gönderildi.',
+          ),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Mail gönderilemedi: $error')),
+      );
+    }
   }
 
   String _paymentStatus(String status) {

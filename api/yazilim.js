@@ -9,6 +9,7 @@ const {
   forbidden,
   serverError,
 } = require('./_lib/http');
+const { sendEmail } = require('./_lib/mail');
 const {
   kuveytConfig,
   kuveytConfigError,
@@ -65,6 +66,12 @@ async function ensureYazilimTables() {
   await query(`
     create index if not exists idx_yazilim_pos_payments_invoice
       on public.yazilim_pos_payments (invoice_id, created_at desc)
+  `);
+  await query(`
+    alter table public.yazilim_invoices
+      add column if not exists external_invoice_number text,
+      add column if not exists external_pdf_name text,
+      add column if not exists external_pdf bytea
   `);
   schemaReady = true;
 }
@@ -454,7 +461,11 @@ async function handleCrm(req, res) {
     const onlyOpen = view === 'acik';
     const result = await query(
       `
-        select *
+        select
+          id, customer_name, customer_email, customer_phone, invoice_number,
+          description, currency, grand_total, paid_amount, status, created_at,
+          external_invoice_number, external_pdf_name,
+          (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
         where is_active = true
           and ($1::boolean = false or (status in ('open', 'partial') and grand_total - paid_amount > 0.009))
@@ -488,35 +499,143 @@ async function handleCrm(req, res) {
     );
     return ok(req, res, { invoice: inserted.rows[0] });
   }
-  if (action === 'link') {
-    const invoiceId = String(body.invoiceId || '').trim();
-    const invoiceResult = await query(
-      `select * from public.yazilim_invoices where id = $1 and is_active = true`,
-      [invoiceId],
-    );
-    const invoice = invoiceResult.rows[0];
+  if (action === 'link' || action === 'mail') {
+    const invoice = await loadYazilimInvoice(String(body.invoiceId || '').trim(), action === 'mail');
     if (!invoice) return badRequest(req, res, 'Fatura bulunamadı.');
-    const remaining = Number(invoice.grand_total) - Number(invoice.paid_amount || 0);
-    const minor = toMinorAmount(remaining);
-    if (minor <= 0) return badRequest(req, res, 'Bu faturanın açık tutarı yok.');
-    const token = crypto.randomBytes(18).toString('hex');
-    const merchantOrderId = `YZ${crypto.randomBytes(6).toString('hex')}`.toUpperCase();
-    const inserted = await query(
-      `
-        insert into public.yazilim_pos_payments
-          (invoice_id, token, merchant_order_id, amount_minor, currency)
-        values ($1, $2, $3, $4, $5)
-        returning token, amount_minor, currency, status
-      `,
-      [invoice.id, token, merchantOrderId, minor, invoice.currency || 'TRY'],
-    );
-    const row = inserted.rows[0];
-    return ok(req, res, {
-      payment: row,
-      url: `${publicBaseUrl(req)}/y/${row.token}`,
+    const linked = await ensurePaymentLink(req, invoice);
+    if (linked.error) return badRequest(req, res, linked.error);
+    if (action === 'link') {
+      return ok(req, res, { payment: linked.payment, url: linked.url });
+    }
+    if (!invoice.customer_email) {
+      return badRequest(req, res, 'Faturada e-posta yok.');
+    }
+    if (!invoice.external_pdf) {
+      return badRequest(req, res, 'Önce Kıbrıs e-faturasının PDF’ini yükleyin.');
+    }
+    const pdf = pdfBuffer(invoice.external_pdf);
+    const official = String(invoice.external_invoice_number || invoice.invoice_number);
+    const filename = String(invoice.external_pdf_name || `efatura-${official}.pdf`)
+      .replace(/[^\w.\-]+/g, '_')
+      .slice(0, 80);
+    const amountLabel = moneyLabel(linked.payment.amount_minor / 100, linked.payment.currency);
+    await sendEmail({
+      to: invoice.customer_email,
+      subject: `Microvise Yazılım ödeme · ${official}`,
+      text:
+        `Merhaba ${invoice.customer_name},\n\n` +
+        `Kıbrıs şirketinden kesilen ${official} e-faturanız ektedir.\n` +
+        `Türkiye şirketi Microvise Yazılım tahsilatı için ödeme linki:\n${linked.url}\n\n` +
+        `Tutar: ${amountLabel}\n`,
+      html:
+        `<p>Merhaba ${escapeHtml(invoice.customer_name)},</p>` +
+        `<p>Kıbrıs şirketinden kesilen <strong>${escapeHtml(official)}</strong> e-faturası ektedir.</p>` +
+        `<p>Türkiye şirketi Microvise Yazılım tahsilatı için ödeme linki:<br>` +
+        `<a href="${escapeHtml(linked.url)}">${escapeHtml(linked.url)}</a></p>` +
+        `<p>Tutar: <strong>${escapeHtml(amountLabel)}</strong></p>`,
+      attachments: [
+        {
+          filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
+          content: pdf.toString('base64'),
+          contentType: 'application/pdf',
+        },
+      ],
     });
+    return ok(req, res, { url: linked.url, emailed: invoice.customer_email });
+  }
+  if (action === 'upload') {
+    const invoiceId = String(body.invoiceId || '').trim();
+    const invoice = await loadYazilimInvoice(invoiceId, false);
+    if (!invoice) return badRequest(req, res, 'Fatura bulunamadı.');
+    const raw = String(body.pdfBase64 || '').replace(/^data:application\/pdf;base64,/, '');
+    let pdf;
+    try {
+      pdf = Buffer.from(raw, 'base64');
+    } catch (_) {
+      return badRequest(req, res, 'PDF okunamadı.');
+    }
+    if (pdf.length < 5 || pdf.subarray(0, 4).toString() !== '%PDF') {
+      return badRequest(req, res, 'Yalnızca PDF e-fatura yüklenebilir.');
+    }
+    if (pdf.length > 4 * 1024 * 1024) {
+      return badRequest(req, res, 'PDF 4 MB’dan büyük olamaz.');
+    }
+    const official = String(body.externalInvoiceNumber || '').trim();
+    const filename = String(body.filename || 'efatura.pdf').trim() || 'efatura.pdf';
+    await query(
+      `
+        update public.yazilim_invoices
+        set external_pdf = $2,
+            external_pdf_name = $3,
+            external_invoice_number = coalesce(nullif($4, ''), external_invoice_number)
+        where id = $1
+      `,
+      [invoice.id, pdf, filename, official],
+    );
+    return ok(req, res, { ok: true, externalInvoiceNumber: official || invoice.external_invoice_number });
   }
   return badRequest(req, res, 'Bilinmeyen işlem.');
+}
+
+function pdfBuffer(value) {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  const text = String(value || '');
+  if (text.startsWith('\\x')) return Buffer.from(text.slice(2), 'hex');
+  return Buffer.from(text, 'base64');
+}
+
+async function loadYazilimInvoice(invoiceId, withPdf) {
+  if (!invoiceId) return null;
+  const result = await query(
+    withPdf
+      ? `select * from public.yazilim_invoices where id = $1 and is_active = true`
+      : `
+          select id, customer_name, customer_email, customer_phone, invoice_number,
+                 description, currency, grand_total, paid_amount, status,
+                 external_invoice_number, external_pdf_name,
+                 (external_pdf is not null) as has_external_pdf
+          from public.yazilim_invoices
+          where id = $1 and is_active = true
+        `,
+    [invoiceId],
+  );
+  return result.rows[0] || null;
+}
+
+async function ensurePaymentLink(req, invoice) {
+  const remaining = Number(invoice.grand_total) - Number(invoice.paid_amount || 0);
+  const minor = toMinorAmount(remaining);
+  if (minor <= 0) return { error: 'Bu faturanın açık tutarı yok.' };
+  const existing = await query(
+    `
+      select token, amount_minor, currency, status
+      from public.yazilim_pos_payments
+      where invoice_id = $1
+        and status in ('pending', 'awaiting_3d', 'failed')
+        and amount_minor = $2
+      order by created_at desc
+      limit 1
+    `,
+    [invoice.id, minor],
+  );
+  if (existing.rows[0]) {
+    const row = existing.rows[0];
+    return { payment: row, url: `${publicBaseUrl(req)}/y/${row.token}` };
+  }
+  const token = crypto.randomBytes(18).toString('hex');
+  const merchantOrderId = `YZ${crypto.randomBytes(6).toString('hex')}`.toUpperCase();
+  const inserted = await query(
+    `
+      insert into public.yazilim_pos_payments
+        (invoice_id, token, merchant_order_id, amount_minor, currency)
+      values ($1, $2, $3, $4, $5)
+      returning token, amount_minor, currency, status
+    `,
+    [invoice.id, token, merchantOrderId, minor, invoice.currency || 'TRY'],
+  );
+  const row = inserted.rows[0];
+  return { payment: row, url: `${publicBaseUrl(req)}/y/${row.token}` };
 }
 
 module.exports = async (req, res) => {
