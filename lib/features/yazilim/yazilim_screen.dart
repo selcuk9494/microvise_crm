@@ -11,10 +11,7 @@ import 'package:intl/intl.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_badge.dart';
-import '../../core/ui/app_card.dart';
-import '../../core/ui/app_dense_list.dart';
 import '../../core/ui/app_page_layout.dart';
-import '../../core/ui/app_phosphor_icons.dart';
 
 /// Microvise Yazılım faturaları. Innovation satış faturası ve sanal POS'u kullanmaz.
 class YazilimScreen extends ConsumerStatefulWidget {
@@ -34,8 +31,27 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   String _mode = 'test';
   String _query = '';
   String _statusFilter = 'all';
+  String _statusDraft = 'all';
   String _pdfFilter = 'all';
+  String _pdfDraft = 'all';
+  String _invoiceSort = 'new';
+  String _invoiceSortDraft = 'new';
+  DateTime? _invoiceFrom;
+  DateTime? _invoiceTo;
+  DateTime? _invoiceFromDraft;
+  DateTime? _invoiceToDraft;
+  int _invoicePage = 1;
+  int _invoicePageSize = 20;
   String _paymentFilter = 'active';
+  String _paymentStatusDraft = 'active';
+  String _paymentSort = 'new';
+  String _paymentSortDraft = 'new';
+  DateTime? _paymentFrom;
+  DateTime? _paymentTo;
+  DateTime? _paymentFromDraft;
+  DateTime? _paymentToDraft;
+  int _paymentPage = 1;
+  int _paymentPageSize = 20;
   final _queryController = TextEditingController();
 
   bool get _showsPayments =>
@@ -60,6 +76,25 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _query = '';
       _queryController.clear();
       _paymentFilter = 'active';
+      _paymentStatusDraft = 'active';
+      _paymentSort = 'new';
+      _paymentSortDraft = 'new';
+      _paymentFrom = null;
+      _paymentTo = null;
+      _paymentFromDraft = null;
+      _paymentToDraft = null;
+      _paymentPage = 1;
+      _statusFilter = 'all';
+      _statusDraft = 'all';
+      _pdfFilter = 'all';
+      _pdfDraft = 'all';
+      _invoiceSort = 'new';
+      _invoiceSortDraft = 'new';
+      _invoiceFrom = null;
+      _invoiceTo = null;
+      _invoiceFromDraft = null;
+      _invoiceToDraft = null;
+      _invoicePage = 1;
       _load();
     }
   }
@@ -146,9 +181,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   String get _title {
     return switch (widget.section) {
       'acik' => 'Açık faturalar',
-      'sanal_pos' => 'Sanal POS bekleyen',
+      'sanal_pos' => 'Sanal POS',
       'tahsilat' => 'Tahsilat',
       _ => 'Fatura kes',
+    };
+  }
+
+  String get _subtitle {
+    return switch (widget.section) {
+      'sanal_pos' =>
+        'Ödeme linkleri. Tahsil edilen kayıt listede kalır, hatırlatma tekrar mail gider.',
+      'tahsilat' => 'Kuveyt Türk ile tahsil edilen ödemeler.',
+      _ => _mode == 'live'
+          ? 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir'
+          : 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir · test',
     };
   }
 
@@ -157,9 +203,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final money = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
     return AppPageLayout(
       title: _title,
-      subtitle: _mode == 'live'
-          ? 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir'
-          : 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir · test',
+      subtitle: _subtitle,
       compactHeader: false,
       actions: [
         if (widget.section == 'fatura')
@@ -180,7 +224,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
 
   List<Map<String, dynamic>> get _visibleInvoices {
     final query = _query.trim().toLowerCase();
-    return _invoices.where((invoice) {
+    final rows = _invoices.where((invoice) {
       if (query.isNotEmpty) {
         final haystack = [
           invoice['customer_name'],
@@ -195,136 +239,451 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       if (_statusFilter != 'all' && status != _statusFilter) return false;
       if (_pdfFilter == 'yes' && !_hasPdf(invoice)) return false;
       if (_pdfFilter == 'no' && _hasPdf(invoice)) return false;
+      final when = _invoiceDate(invoice);
+      if (_invoiceFrom != null || _invoiceTo != null) {
+        if (when == null) return false;
+        final day = DateTime(when.year, when.month, when.day);
+        if (_invoiceFrom != null) {
+          final from = DateTime(
+            _invoiceFrom!.year,
+            _invoiceFrom!.month,
+            _invoiceFrom!.day,
+          );
+          if (day.isBefore(from)) return false;
+        }
+        if (_invoiceTo != null) {
+          final to = DateTime(_invoiceTo!.year, _invoiceTo!.month, _invoiceTo!.day);
+          if (day.isAfter(to)) return false;
+        }
+      }
       return true;
-    }).toList(growable: false);
+    }).toList();
+    rows.sort((a, b) {
+      final amountA = double.tryParse('${a['grand_total']}') ?? 0;
+      final amountB = double.tryParse('${b['grand_total']}') ?? 0;
+      final dateA = _invoiceDate(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final dateB = _invoiceDate(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return switch (_invoiceSort) {
+        'old' => dateA.compareTo(dateB),
+        'amount_desc' => amountB.compareTo(amountA),
+        'amount_asc' => amountA.compareTo(amountB),
+        _ => dateB.compareTo(dateA),
+      };
+    });
+    return rows;
+  }
+
+  DateTime? _invoiceDate(Map<String, dynamic> invoice) {
+    final raw = invoice['invoice_date'] ?? invoice['created_at'];
+    return DateTime.tryParse('${raw ?? ''}')?.toLocal();
   }
 
   Widget _invoiceList(NumberFormat money) {
-    if (_invoices.isEmpty) {
-      return const Text('Bu görünümde Yazılım faturası yok.');
-    }
     final invoices = _visibleInvoices;
-    final wide = MediaQuery.sizeOf(context).width >= 980;
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          _invoiceFilters(invoices.length),
-          if (wide) const _YazilimListHeader(),
-          Expanded(
-            child: invoices.isEmpty
-                ? const Center(child: Text('Filtreye uyan fatura yok.'))
-                : ListView.builder(
-                    itemCount: invoices.length,
-                    itemBuilder: (context, index) {
-                      final invoice = invoices[index];
-                      return _YazilimInvoiceRow(
-                        invoice: invoice,
-                        index: index,
-                        wide: wide,
-                        money: money,
-                        hasPdf: _hasPdf(invoice),
-                        onEdit: () => _openEditInvoice('${invoice['id']}'),
-                        onCopy: () => _copyInvoice('${invoice['id']}'),
-                        onPdf: () => _uploadPdf(invoice),
-                        onLink: () => _createLink('${invoice['id']}'),
-                        onMail: () => _sendMail('${invoice['id']}'),
-                      );
-                    },
+    final pageCount = invoices.isEmpty
+        ? 1
+        : ((invoices.length + _invoicePageSize - 1) / _invoicePageSize).ceil();
+    final page = _invoicePage.clamp(1, pageCount);
+    final start = (page - 1) * _invoicePageSize;
+    final slice = invoices.skip(start).take(_invoicePageSize).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _invoiceFilterBar(),
+        const Gap(12),
+        Expanded(
+          child: DecoratedBox(
+            decoration: _erpPanel(),
+            child: Column(
+              children: [
+                _invoiceTableHeader(),
+                Expanded(
+                  child: slice.isEmpty
+                      ? _erpEmpty(
+                          widget.section == 'acik'
+                              ? 'Açık fatura bulunamadı'
+                              : 'Fatura bulunamadı',
+                          'Filtreleri temizleyin veya yeni fatura oluşturun.',
+                        )
+                      : ListView.builder(
+                          itemCount: slice.length,
+                          itemBuilder: (context, index) {
+                            final invoice = slice[index];
+                            return _invoiceTableRow(invoice, money);
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        _erpPager(
+          total: invoices.length,
+          page: page,
+          pageCount: pageCount,
+          pageSize: _invoicePageSize,
+          onPageSize: (value) => setState(() {
+            _invoicePageSize = value;
+            _invoicePage = 1;
+          }),
+          onPage: (value) => setState(() => _invoicePage = value),
+        ),
+      ],
+    );
+  }
+
+  Widget _invoiceFilterBar() {
+    return DecoratedBox(
+      decoration: _erpPanel(),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            _erpLabeled(
+              'Cari, fatura no veya açıklama',
+              TextField(
+                controller: _queryController,
+                style: const TextStyle(fontSize: 13),
+                decoration: _erpField(hint: 'Ara...'),
+                onSubmitted: (_) => _applyInvoiceFilters(),
+              ),
+              width: 260,
+            ),
+            _erpLabeled(
+              'Durum',
+              DropdownButtonFormField<String>(
+                key: ValueKey('inv-status-$_statusDraft'),
+                initialValue: _statusDraft,
+                isDense: true,
+                decoration: _erpField(),
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('Tümü')),
+                  DropdownMenuItem(value: 'open', child: Text('Açık')),
+                  DropdownMenuItem(value: 'partial', child: Text('Kısmi')),
+                  DropdownMenuItem(value: 'draft', child: Text('Taslak')),
+                  DropdownMenuItem(value: 'paid', child: Text('Tahsil')),
+                  DropdownMenuItem(value: 'cancelled', child: Text('İptal')),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _statusDraft = value);
+                },
+              ),
+            ),
+            _erpLabeled(
+              'E-fatura',
+              DropdownButtonFormField<String>(
+                key: ValueKey('inv-pdf-$_pdfDraft'),
+                initialValue: _pdfDraft,
+                isDense: true,
+                decoration: _erpField(),
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('Tümü')),
+                  DropdownMenuItem(value: 'yes', child: Text('E-faturası var')),
+                  DropdownMenuItem(value: 'no', child: Text('E-faturası yok')),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _pdfDraft = value);
+                },
+              ),
+            ),
+            _erpDateField('Fatura tarihi (başlangıç)', _invoiceFromDraft, () {
+              _pickInvoiceDate(start: true);
+            }),
+            _erpDateField('Fatura tarihi (bitiş)', _invoiceToDraft, () {
+              _pickInvoiceDate(start: false);
+            }),
+            _erpLabeled(
+              'Sıralama',
+              DropdownButtonFormField<String>(
+                key: ValueKey('inv-sort-$_invoiceSortDraft'),
+                initialValue: _invoiceSortDraft,
+                isDense: true,
+                decoration: _erpField(),
+                items: const [
+                  DropdownMenuItem(value: 'new', child: Text('Tarih (yeni)')),
+                  DropdownMenuItem(value: 'old', child: Text('Tarih (eski)')),
+                  DropdownMenuItem(
+                    value: 'amount_desc',
+                    child: Text('Tutar (yüksek)'),
                   ),
+                  DropdownMenuItem(
+                    value: 'amount_asc',
+                    child: Text('Tutar (düşük)'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _invoiceSortDraft = value);
+                },
+              ),
+            ),
+            FilledButton(
+              onPressed: _applyInvoiceFilters,
+              child: const Text('Uygula'),
+            ),
+            OutlinedButton(
+              onPressed: _clearInvoiceFilters,
+              child: const Text('Temizle'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _invoiceTableHeader() {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceMuted,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      ),
+      child: Row(
+        children: [
+          _erpHead('Fatura', 2),
+          _erpHead('Cari', 3),
+          _erpHead('Tarih', 2),
+          _erpHead('Tutar', 2, end: true),
+          _erpHead('Kalan', 2, end: true),
+          _erpHead('Durum', 2),
+          _erpHead('E-fatura', 2),
+          _erpHead('İşlem', 2),
+        ],
+      ),
+    );
+  }
+
+  Widget _invoiceTableRow(Map<String, dynamic> invoice, NumberFormat money) {
+    final total = double.tryParse('${invoice['grand_total']}') ?? 0;
+    final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
+    final open = total - paid;
+    final status = (invoice['status'] ?? '').toString();
+    final hasPdf = _hasPdf(invoice);
+    final official = (invoice['external_invoice_number'] ?? '').toString().trim();
+    final when = _invoiceDate(invoice);
+    final canPay = open > 0.009;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.7)),
+        ),
+      ),
+      child: Row(
+        children: [
+          _erpCell(
+            Text(
+              (invoice['invoice_number'] ?? '—').toString(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            2,
+          ),
+          _erpCell(
+            Text(
+              (invoice['customer_name'] ?? '—').toString(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            3,
+          ),
+          _erpCell(
+            Text(
+              when == null ? '—' : _dateLabel(when),
+              style: const TextStyle(fontSize: 13),
+            ),
+            2,
+          ),
+          _erpCell(
+            Text(
+              money.format(total),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            2,
+            end: true,
+          ),
+          _erpCell(
+            Text(
+              money.format(open < 0 ? 0 : open),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: open > 0.009 ? AppTheme.warning : AppTheme.success,
+              ),
+            ),
+            2,
+            end: true,
+          ),
+          _erpCell(
+            AppBadge(
+              dense: true,
+              label: _invoiceStatus(status),
+              tone: _invoiceTone(status),
+            ),
+            2,
+          ),
+          _erpCell(
+            Text(
+              hasPdf ? (official.isEmpty ? 'Var' : official) : 'Yok',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: hasPdf ? AppTheme.success : AppTheme.textMuted,
+              ),
+            ),
+            2,
+          ),
+          _erpCell(
+            Row(
+              children: [
+                _paymentLink('Aç', () => _openEditInvoice('${invoice['id']}')),
+                PopupMenuButton<String>(
+                  tooltip: 'Diğer',
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'copy':
+                        _copyInvoice('${invoice['id']}');
+                      case 'pdf':
+                        _uploadPdf(invoice);
+                      case 'link':
+                        if (canPay) _createLink('${invoice['id']}');
+                      case 'mail':
+                        if (canPay) _sendMail('${invoice['id']}');
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
+                    const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
+                    PopupMenuItem(
+                      value: 'link',
+                      enabled: canPay,
+                      child: const Text('Ödeme linki'),
+                    ),
+                    PopupMenuItem(
+                      value: 'mail',
+                      enabled: canPay,
+                      child: const Text('Mail'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            2,
           ),
         ],
       ),
     );
   }
 
-  Widget _invoiceFilters(int visibleCount) {
-    Widget chip(String label, bool selected, VoidCallback onTap) {
-      return Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: ChoiceChip(
-          visualDensity: VisualDensity.compact,
-          label: Text(label),
-          selected: selected,
-          onSelected: (_) => onTap(),
-        ),
-      );
-    }
+  String _invoiceStatus(String status) {
+    return switch (status) {
+      'paid' => 'Tahsil',
+      'partial' => 'Kısmi',
+      'draft' => 'Taslak',
+      'cancelled' => 'İptal',
+      _ => 'Açık',
+    };
+  }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Text(
-                '$visibleCount fatura',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontSize: 12,
-                ),
-              ),
-              const Gap(8),
-              Expanded(
-                child: TextField(
-                  controller: _queryController,
-                  onChanged: (value) => setState(() => _query = value),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(AppPhosphorIcons.magnifyingGlass),
-                    hintText: 'Cari, fatura no veya açıklama',
-                    isDense: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const Gap(6),
-          SizedBox(
-            height: 34,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                chip('Tümü', _statusFilter == 'all', () {
-                  setState(() => _statusFilter = 'all');
-                }),
-                chip('Açık', _statusFilter == 'open', () {
-                  setState(() => _statusFilter = 'open');
-                }),
-                chip('Kısmi', _statusFilter == 'partial', () {
-                  setState(() => _statusFilter = 'partial');
-                }),
-                chip('Taslak', _statusFilter == 'draft', () {
-                  setState(() => _statusFilter = 'draft');
-                }),
-                chip('Tahsil', _statusFilter == 'paid', () {
-                  setState(() => _statusFilter = 'paid');
-                }),
-                const Gap(8),
-                chip('E-fatura tümü', _pdfFilter == 'all', () {
-                  setState(() => _pdfFilter = 'all');
-                }),
-                chip('E-faturası var', _pdfFilter == 'yes', () {
-                  setState(() => _pdfFilter = 'yes');
-                }),
-                chip('E-faturası yok', _pdfFilter == 'no', () {
-                  setState(() => _pdfFilter = 'no');
-                }),
-              ],
-            ),
-          ),
-        ],
-      ),
+  AppBadgeTone _invoiceTone(String status) {
+    return switch (status) {
+      'paid' => AppBadgeTone.success,
+      'draft' => AppBadgeTone.neutral,
+      'cancelled' => AppBadgeTone.error,
+      _ => AppBadgeTone.warning,
+    };
+  }
+
+  Future<void> _pickInvoiceDate({required bool start}) async {
+    final current = start ? _invoiceFromDraft : _invoiceToDraft;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current ?? DateTime.now(),
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
     );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _invoiceFromDraft = picked;
+      } else {
+        _invoiceToDraft = picked;
+      }
+    });
+  }
+
+  void _applyInvoiceFilters() {
+    setState(() {
+      _query = _queryController.text;
+      _statusFilter = _statusDraft;
+      _pdfFilter = _pdfDraft;
+      _invoiceSort = _invoiceSortDraft;
+      _invoiceFrom = _invoiceFromDraft;
+      _invoiceTo = _invoiceToDraft;
+      _invoicePage = 1;
+    });
+  }
+
+  void _clearInvoiceFilters() {
+    setState(() {
+      _query = '';
+      _queryController.clear();
+      _statusFilter = 'all';
+      _statusDraft = 'all';
+      _pdfFilter = 'all';
+      _pdfDraft = 'all';
+      _invoiceSort = 'new';
+      _invoiceSortDraft = 'new';
+      _invoiceFrom = null;
+      _invoiceTo = null;
+      _invoiceFromDraft = null;
+      _invoiceToDraft = null;
+      _invoicePage = 1;
+    });
   }
 
   List<Map<String, dynamic>> get _visiblePayments {
     final query = _query.trim().toLowerCase();
-    return _payments.where((payment) {
+    final rows = _payments.where((payment) {
       final status = (payment['status'] ?? '').toString();
       if (_paymentFilter == 'active' && status == 'cancelled') return false;
       if (_paymentFilter != 'active' &&
           _paymentFilter != 'all' &&
           status != _paymentFilter) {
         return false;
+      }
+      final when = _paymentDate(payment);
+      if (when != null) {
+        final day = DateTime(when.year, when.month, when.day);
+        if (_paymentFrom != null) {
+          final from = DateTime(
+            _paymentFrom!.year,
+            _paymentFrom!.month,
+            _paymentFrom!.day,
+          );
+          if (day.isBefore(from)) return false;
+        }
+        if (_paymentTo != null) {
+          final to = DateTime(
+            _paymentTo!.year,
+            _paymentTo!.month,
+            _paymentTo!.day,
+          );
+          if (day.isAfter(to)) return false;
+        }
       }
       if (query.isEmpty) return true;
       final haystack = [
@@ -334,198 +693,698 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         payment['response_message'],
       ].join(' ').toLowerCase();
       return haystack.contains(query);
-    }).toList(growable: false);
+    }).toList();
+    rows.sort((a, b) {
+      final amountA = int.tryParse('${a['amount_minor']}') ?? 0;
+      final amountB = int.tryParse('${b['amount_minor']}') ?? 0;
+      final dateA = _paymentDate(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final dateB = _paymentDate(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return switch (_paymentSort) {
+        'old' => dateA.compareTo(dateB),
+        'amount_desc' => amountB.compareTo(amountA),
+        'amount_asc' => amountA.compareTo(amountB),
+        _ => dateB.compareTo(dateA),
+      };
+    });
+    return rows;
+  }
+
+  DateTime? _paymentDate(Map<String, dynamic> payment) {
+    final raw = payment['paid_at'] ?? payment['created_at'];
+    return DateTime.tryParse('${raw ?? ''}')?.toLocal();
   }
 
   Widget _paymentList(NumberFormat money) {
-    if (_payments.isEmpty) {
-      return Text(
-        widget.section == 'tahsilat'
-            ? 'Kuveyt Türk tahsilatı yok.'
-            : 'Bekleyen Kuveyt Türk ödemesi yok.',
-      );
-    }
+    final canAct = widget.section == 'sanal_pos';
     final payments = _visiblePayments;
-    final canCancel = widget.section == 'sanal_pos';
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          _paymentFilters(payments.length, canCancel),
-          Expanded(
-            child: payments.isEmpty
-                ? const Center(child: Text('Filtreye uyan ödeme yok.'))
-                : ListView.builder(
-                    itemCount: payments.length,
-                    itemBuilder: (context, index) {
-                      final payment = payments[index];
-                      final status = (payment['status'] ?? '').toString();
-                      final amount =
-                          (int.tryParse('${payment['amount_minor']}') ?? 0) /
-                          100;
-                      final meta = _paymentMeta(payment);
-                      final canRemind = canCancel &&
-                          status != 'paid' &&
-                          status != 'cancelled';
-                      final canDrop =
-                          canCancel && status != 'paid' && status != 'cancelled';
-                      return Material(
-                        color: index.isOdd
-                            ? AppTheme.primary.withValues(alpha: 0.035)
-                            : Colors.transparent,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 2,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${payment['customer_name'] ?? ''} · ${payment['invoice_number'] ?? ''}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                        height: 1.15,
-                                      ),
-                                    ),
-                                    if (meta.isNotEmpty)
-                                      Text(
-                                        meta,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: status == 'paid'
-                                              ? AppTheme.primary
-                                              : AppTheme.textMuted,
-                                          fontSize: 11,
-                                          height: 1.15,
-                                          fontWeight: status == 'paid'
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const Gap(6),
-                              Text(
-                                money.format(amount),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              const Gap(6),
-                              AppBadge(
-                                dense: true,
-                                label: _paymentStatus(status),
-                                tone: _paymentTone(status),
-                              ),
-                              if (canRemind)
-                                _YazilimIconButton(
-                                  tooltip: 'Hatırlat',
-                                  icon: AppPhosphorIcons.bell,
-                                  size: 28,
-                                  iconSize: 15,
-                                  onPressed: () => _remindPayment(payment),
-                                ),
-                              if (canDrop)
-                                _YazilimIconButton(
-                                  tooltip: 'Listeden çıkar',
-                                  icon: Icons.close,
-                                  size: 28,
-                                  iconSize: 15,
-                                  onPressed: () => _cancelPayment(payment),
-                                ),
-                            ],
-                          ),
+    final pageCount = payments.isEmpty
+        ? 1
+        : ((payments.length + _paymentPageSize - 1) / _paymentPageSize).ceil();
+    final page = _paymentPage.clamp(1, pageCount);
+    final start = (page - 1) * _paymentPageSize;
+    final slice = payments.skip(start).take(_paymentPageSize).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _paymentFilterBar(canAct),
+        const Gap(12),
+        Expanded(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              children: [
+                _paymentTableHeader(),
+                Expanded(
+                  child: slice.isEmpty
+                      ? _paymentEmpty()
+                      : ListView.builder(
+                          itemCount: slice.length,
+                          itemBuilder: (context, index) {
+                            return _paymentTableRow(
+                              slice[index],
+                              money,
+                              canAct,
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        _paymentPager(payments.length, page, pageCount),
+      ],
+    );
+  }
+
+  Widget _paymentEmpty() {
+    final title = widget.section == 'tahsilat'
+        ? 'Tahsilat bulunamadı'
+        : 'Ödeme bulunamadı';
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const Gap(6),
+          Text(
+            'Filtreleri temizleyin veya yeni ödeme linki oluşturun.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
           ),
         ],
       ),
     );
   }
 
-  Widget _paymentFilters(int visibleCount, bool canCancel) {
-    Widget chip(String label, bool selected, VoidCallback onTap) {
-      return Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: ChoiceChip(
-          visualDensity: VisualDensity.compact,
-          label: Text(label),
-          selected: selected,
-          onSelected: (_) => onTap(),
+  Widget _paymentFilterBar(bool canAct) {
+    InputDecoration fieldDecoration({String? hint}) {
+      return InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: AppTheme.surface,
+        hintText: hint,
+        hintStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(color: AppTheme.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(color: AppTheme.border),
         ),
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Text(
-                '$visibleCount kayıt',
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontSize: 12,
-                ),
-              ),
-              const Gap(8),
-              Expanded(
-                child: TextField(
-                  controller: _queryController,
-                  onChanged: (value) => setState(() => _query = value),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(AppPhosphorIcons.magnifyingGlass),
-                    hintText: 'Cari, fatura no veya banka mesajı',
-                    isDense: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (canCancel) ...[
-            const Gap(6),
-            SizedBox(
-              height: 34,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  chip('Sayfada', _paymentFilter == 'active', () {
-                    setState(() => _paymentFilter = 'active');
-                  }),
-                  chip('Tümü', _paymentFilter == 'all', () {
-                    setState(() => _paymentFilter = 'all');
-                  }),
-                  chip('Bekleyen', _paymentFilter == 'pending', () {
-                    setState(() => _paymentFilter = 'pending');
-                  }),
-                  chip('3D', _paymentFilter == 'awaiting_3d', () {
-                    setState(() => _paymentFilter = 'awaiting_3d');
-                  }),
-                  chip('Başarısız', _paymentFilter == 'failed', () {
-                    setState(() => _paymentFilter = 'failed');
-                  }),
-                  chip('Tahsil', _paymentFilter == 'paid', () {
-                    setState(() => _paymentFilter = 'paid');
-                  }),
-                  chip('İptal', _paymentFilter == 'cancelled', () {
-                    setState(() => _paymentFilter = 'cancelled');
-                  }),
-                ],
+    Widget labeled(String label, Widget child, {double width = 180}) {
+      return SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSoft,
               ),
             ),
+            const Gap(4),
+            child,
           ],
+        ),
+      );
+    }
+
+    Widget dateField(String label, DateTime? value, VoidCallback onPick) {
+      return labeled(
+        label,
+        InkWell(
+          onTap: onPick,
+          borderRadius: BorderRadius.circular(8),
+          child: InputDecorator(
+            decoration: fieldDecoration(),
+            child: Text(
+              _dateLabel(value),
+              style: TextStyle(
+                fontSize: 13,
+                color: value == null ? AppTheme.textMuted : AppTheme.text,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            labeled(
+              'Cari, fatura veya banka mesajı',
+              TextField(
+                controller: _queryController,
+                style: const TextStyle(fontSize: 13),
+                decoration: fieldDecoration(hint: 'Ara...'),
+                onSubmitted: (_) => _applyPaymentFilters(),
+              ),
+              width: 260,
+            ),
+            if (canAct)
+              labeled(
+                'Durum',
+                DropdownButtonFormField<String>(
+                  key: ValueKey('pay-status-$_paymentStatusDraft'),
+                  initialValue: _paymentStatusDraft,
+                  isDense: true,
+                  decoration: fieldDecoration(),
+                  items: const [
+                    DropdownMenuItem(value: 'active', child: Text('Sayfada')),
+                    DropdownMenuItem(value: 'all', child: Text('Tümü')),
+                    DropdownMenuItem(value: 'pending', child: Text('Bekleyen')),
+                    DropdownMenuItem(value: 'awaiting_3d', child: Text('3D')),
+                    DropdownMenuItem(value: 'failed', child: Text('Başarısız')),
+                    DropdownMenuItem(value: 'paid', child: Text('Tahsil edildi')),
+                    DropdownMenuItem(value: 'cancelled', child: Text('İptal')),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _paymentStatusDraft = value);
+                  },
+                ),
+              ),
+            dateField('Tarih (başlangıç)', _paymentFromDraft, () {
+              _pickPaymentDate(start: true);
+            }),
+            dateField('Tarih (bitiş)', _paymentToDraft, () {
+              _pickPaymentDate(start: false);
+            }),
+            labeled(
+              'Sıralama',
+              DropdownButtonFormField<String>(
+                key: ValueKey('pay-sort-$_paymentSortDraft'),
+                initialValue: _paymentSortDraft,
+                isDense: true,
+                decoration: fieldDecoration(),
+                items: const [
+                  DropdownMenuItem(value: 'new', child: Text('Tarih (yeni)')),
+                  DropdownMenuItem(value: 'old', child: Text('Tarih (eski)')),
+                  DropdownMenuItem(
+                    value: 'amount_desc',
+                    child: Text('Tutar (yüksek)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'amount_asc',
+                    child: Text('Tutar (düşük)'),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _paymentSortDraft = value);
+                },
+              ),
+            ),
+            FilledButton(
+              onPressed: _applyPaymentFilters,
+              child: const Text('Uygula'),
+            ),
+            OutlinedButton(
+              onPressed: _clearPaymentFilters,
+              child: const Text('Temizle'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _paymentTableHeader() {
+    Widget cell(String label, int flex, {bool end = false}) {
+      return Expanded(
+        flex: flex,
+        child: Text(
+          label,
+          textAlign: end ? TextAlign.end : TextAlign.start,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textSoft,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceMuted,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+        border: Border(bottom: BorderSide(color: AppTheme.border)),
+      ),
+      child: Row(
+        children: [
+          cell('Cari', 4),
+          cell('Fatura', 2),
+          cell('Tutar', 2, end: true),
+          cell('Durum', 2),
+          cell('Not', 4),
+          cell('İşlem', 2),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentTableRow(
+    Map<String, dynamic> payment,
+    NumberFormat money,
+    bool canAct,
+  ) {
+    final status = (payment['status'] ?? '').toString();
+    final amount = (int.tryParse('${payment['amount_minor']}') ?? 0) / 100;
+    final canRemind = canAct && status != 'paid' && status != 'cancelled';
+    final canDrop = canRemind;
+    Widget cell(Widget child, int flex, {bool end = false}) {
+      return Expanded(
+        flex: flex,
+        child: Align(
+          alignment: end ? Alignment.centerRight : Alignment.centerLeft,
+          child: child,
+        ),
+      );
+    }
+
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppTheme.border.withValues(alpha: 0.7))),
+      ),
+      child: Row(
+        children: [
+          cell(
+            Text(
+              (payment['customer_name'] ?? '—').toString(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            4,
+          ),
+          cell(
+            Text(
+              (payment['invoice_number'] ?? '—').toString(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            2,
+          ),
+          cell(
+            Text(
+              money.format(amount),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            2,
+            end: true,
+          ),
+          cell(
+            AppBadge(
+              dense: true,
+              label: _paymentStatus(status),
+              tone: _paymentTone(status),
+            ),
+            2,
+          ),
+          cell(
+            Text(
+              _paymentMeta(payment).isEmpty ? '—' : _paymentMeta(payment),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: status == 'paid' ? AppTheme.primary : AppTheme.textMuted,
+                fontWeight: status == 'paid' ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            4,
+          ),
+          cell(
+            Row(
+              children: [
+                if (canRemind)
+                  _paymentLink('Hatırlat', () => _remindPayment(payment)),
+                if (canDrop)
+                  _paymentLink('Çıkar', () => _cancelPayment(payment)),
+                if (!canRemind && !canDrop)
+                  Text('—', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+              ],
+            ),
+            2,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentLink(String label, VoidCallback? onPressed) {
+    return TextButton(
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        minimumSize: const Size(0, 28),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: onPressed,
+      child: Text(label, style: const TextStyle(fontSize: 13)),
+    );
+  }
+
+  Widget _paymentPager(int total, int page, int pageCount) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Text(
+            total == 0 ? 'Kayıt yok' : '$total kayıt',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+          ),
+          const Spacer(),
+          Text(
+            'Sayfa başına',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+          ),
+          const Gap(8),
+          SizedBox(
+            width: 72,
+            child: DropdownButtonFormField<int>(
+              initialValue: _paymentPageSize,
+              isDense: true,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              items: const [
+                DropdownMenuItem(value: 20, child: Text('20')),
+                DropdownMenuItem(value: 50, child: Text('50')),
+                DropdownMenuItem(value: 100, child: Text('100')),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() {
+                  _paymentPageSize = value;
+                  _paymentPage = 1;
+                });
+              },
+            ),
+          ),
+          const Gap(8),
+          OutlinedButton(
+            onPressed: page <= 1 ? null : () => setState(() => _paymentPage = page - 1),
+            child: const Text('Önceki'),
+          ),
+          const Gap(6),
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppTheme.primary,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '$page',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const Gap(6),
+          OutlinedButton(
+            onPressed: page >= pageCount
+                ? null
+                : () => setState(() => _paymentPage = page + 1),
+            child: const Text('Sonraki'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _dateLabel(DateTime? value) {
+    if (value == null) return 'gg.aa.yyyy';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(value.day)}.${two(value.month)}.${value.year}';
+  }
+
+  Future<void> _pickPaymentDate({required bool start}) async {
+    final current = start ? _paymentFromDraft : _paymentToDraft;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current ?? DateTime.now(),
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _paymentFromDraft = picked;
+      } else {
+        _paymentToDraft = picked;
+      }
+    });
+  }
+
+  void _applyPaymentFilters() {
+    setState(() {
+      _query = _queryController.text;
+      _paymentFilter = _paymentStatusDraft;
+      _paymentSort = _paymentSortDraft;
+      _paymentFrom = _paymentFromDraft;
+      _paymentTo = _paymentToDraft;
+      _paymentPage = 1;
+    });
+  }
+
+  void _clearPaymentFilters() {
+    setState(() {
+      _query = '';
+      _queryController.clear();
+      _paymentFilter = 'active';
+      _paymentStatusDraft = 'active';
+      _paymentSort = 'new';
+      _paymentSortDraft = 'new';
+      _paymentFrom = null;
+      _paymentTo = null;
+      _paymentFromDraft = null;
+      _paymentToDraft = null;
+      _paymentPage = 1;
+    });
+  }
+
+  BoxDecoration _erpPanel() {
+    return BoxDecoration(
+      color: AppTheme.surface,
+      border: Border.all(color: AppTheme.border.withValues(alpha: 0.9)),
+      borderRadius: BorderRadius.circular(12),
+    );
+  }
+
+  InputDecoration _erpField({String? hint}) {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: BorderSide(color: AppTheme.border),
+    );
+    return InputDecoration(
+      isDense: true,
+      filled: true,
+      fillColor: AppTheme.surface,
+      hintText: hint,
+      hintStyle: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      border: border,
+      enabledBorder: border,
+    );
+  }
+
+  Widget _erpLabeled(String label, Widget child, {double width = 180}) {
+    return SizedBox(
+      width: width,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSoft,
+            ),
+          ),
+          const Gap(4),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _erpDateField(String label, DateTime? value, VoidCallback onPick) {
+    return _erpLabeled(
+      label,
+      InkWell(
+        onTap: onPick,
+        borderRadius: BorderRadius.circular(8),
+        child: InputDecorator(
+          decoration: _erpField(),
+          child: Text(
+            _dateLabel(value),
+            style: TextStyle(
+              fontSize: 13,
+              color: value == null ? AppTheme.textMuted : AppTheme.text,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _erpHead(String label, int flex, {bool end = false}) {
+    return Expanded(
+      flex: flex,
+      child: Text(
+        label,
+        textAlign: end ? TextAlign.end : TextAlign.start,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppTheme.textSoft,
+        ),
+      ),
+    );
+  }
+
+  Widget _erpCell(Widget child, int flex, {bool end = false}) {
+    return Expanded(
+      flex: flex,
+      child: Align(
+        alignment: end ? Alignment.centerRight : Alignment.centerLeft,
+        child: child,
+      ),
+    );
+  }
+
+  Widget _erpEmpty(String title, String description) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const Gap(6),
+          Text(
+            description,
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _erpPager({
+    required int total,
+    required int page,
+    required int pageCount,
+    required int pageSize,
+    required ValueChanged<int> onPageSize,
+    required ValueChanged<int> onPage,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Text(
+            total == 0 ? 'Kayıt yok' : '$total kayıt',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+          ),
+          const Spacer(),
+          Text(
+            'Sayfa başına',
+            style: TextStyle(fontSize: 12, color: AppTheme.textSoft),
+          ),
+          const Gap(8),
+          SizedBox(
+            width: 72,
+            child: DropdownButtonFormField<int>(
+              key: ValueKey('page-size-$pageSize'),
+              initialValue: pageSize,
+              isDense: true,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 8,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              items: const [
+                DropdownMenuItem(value: 20, child: Text('20')),
+                DropdownMenuItem(value: 50, child: Text('50')),
+                DropdownMenuItem(value: 100, child: Text('100')),
+              ],
+              onChanged: (value) {
+                if (value != null) onPageSize(value);
+              },
+            ),
+          ),
+          const Gap(8),
+          OutlinedButton(
+            onPressed: page <= 1 ? null : () => onPage(page - 1),
+            child: const Text('Önceki'),
+          ),
+          const Gap(6),
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppTheme.primary,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              '$page',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const Gap(6),
+          OutlinedButton(
+            onPressed: page >= pageCount ? null : () => onPage(page + 1),
+            child: const Text('Sonraki'),
+          ),
         ],
       ),
     );
@@ -762,363 +1621,3 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   }
 }
 
-class _YazilimListHeader extends StatelessWidget {
-  const _YazilimListHeader();
-
-  @override
-  Widget build(BuildContext context) {
-    Text header(String label, {bool end = false}) {
-      return Text(
-        label,
-        textAlign: end ? TextAlign.end : TextAlign.start,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: AppTheme.textMuted,
-          fontWeight: FontWeight.w700,
-        ),
-      );
-    }
-
-    return Container(
-      height: AppDenseList.headerH,
-      padding: const EdgeInsets.symmetric(horizontal: AppDenseList.rowH),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceMuted.withValues(alpha: 0.9),
-        border: Border(bottom: AppDenseList.hairline),
-      ),
-      child: Row(
-        children: [
-          const SizedBox(width: AppInvoiceTableCols.check),
-          Expanded(child: header('Cari / Fatura')),
-          SizedBox(width: AppInvoiceTableCols.date, child: header('Tarih')),
-          SizedBox(width: AppInvoiceTableCols.type, child: header('Tür')),
-          SizedBox(width: AppInvoiceTableCols.status, child: header('Durum')),
-          SizedBox(
-            width: AppInvoiceTableCols.amount,
-            child: header('KDV Dahil', end: true),
-          ),
-          const SizedBox(width: AppInvoiceTableCols.actions),
-        ],
-      ),
-    );
-  }
-}
-
-class _YazilimInvoiceRow extends StatelessWidget {
-  const _YazilimInvoiceRow({
-    required this.invoice,
-    required this.index,
-    required this.wide,
-    required this.money,
-    required this.hasPdf,
-    required this.onEdit,
-    required this.onCopy,
-    required this.onPdf,
-    required this.onLink,
-    required this.onMail,
-  });
-
-  final Map<String, dynamic> invoice;
-  final int index;
-  final bool wide;
-  final NumberFormat money;
-  final bool hasPdf;
-  final VoidCallback onEdit;
-  final VoidCallback onCopy;
-  final VoidCallback onPdf;
-  final VoidCallback onLink;
-  final VoidCallback onMail;
-
-  double get _total => double.tryParse('${invoice['grand_total']}') ?? 0;
-  double get _paid => double.tryParse('${invoice['paid_amount']}') ?? 0;
-  double get _open => _total - _paid;
-  String get _status => (invoice['status'] ?? '').toString();
-
-  @override
-  Widget build(BuildContext context) {
-    final customer = (invoice['customer_name'] ?? '').toString();
-    final number = (invoice['invoice_number'] ?? '').toString();
-    final description = (invoice['description'] ?? '').toString().trim();
-    final official = (invoice['external_invoice_number'] ?? '').toString().trim();
-    return Material(
-      color: AppDenseList.rowFill(index),
-      child: InkWell(
-        onTap: onEdit,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(bottom: AppDenseList.hairline),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDenseList.rowH,
-              vertical: 6,
-            ),
-            child: wide
-                ? _wide(context, customer, number, description, official)
-                : _compact(context, customer, number, description, official),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _wide(
-    BuildContext context,
-    String customer,
-    String number,
-    String description,
-    String official,
-  ) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: AppDenseList.rowHeight),
-      child: Row(
-        children: [
-          const SizedBox(width: AppInvoiceTableCols.check),
-          Expanded(child: _identity(context, customer, number)),
-          SizedBox(
-            width: AppInvoiceTableCols.date,
-            child: Text(
-              _dateLabel(),
-              maxLines: 1,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textSoft,
-              ),
-            ),
-          ),
-          SizedBox(
-            width: AppInvoiceTableCols.type,
-            child: Text(
-              'Satış',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textSoft,
-              ),
-            ),
-          ),
-          SizedBox(
-            width: AppInvoiceTableCols.status,
-            child: _badges(description, official),
-          ),
-          SizedBox(
-            width: AppInvoiceTableCols.amount,
-            child: _amount(context),
-          ),
-          SizedBox(width: AppInvoiceTableCols.actions, child: _actions()),
-        ],
-      ),
-    );
-  }
-
-  Widget _compact(
-    BuildContext context,
-    String customer,
-    String number,
-    String description,
-    String official,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(child: _identity(context, customer, number)),
-            _amount(context),
-          ],
-        ),
-        const Gap(6),
-        _badges(description, official),
-        const Gap(4),
-        _actions(),
-      ],
-    );
-  }
-
-  Widget _identity(BuildContext context, String customer, String number) {
-    return Row(
-      children: [
-        AppDenseLeadingIcon(
-          icon: AppPhosphorIcons.receipt,
-          color: AppTheme.primary,
-        ),
-        const Gap(AppInvoiceTableCols.leadingGap),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                customer.isEmpty ? 'Cari' : customer,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontSize: 12.5,
-                  height: 1.1,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Text(
-                number,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: 11.5,
-                  height: 1.15,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textSoft,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _badges(String description, String official) {
-    return Wrap(
-      spacing: 4,
-      runSpacing: 4,
-      children: [
-        AppBadge(dense: true, label: _statusLabel(), tone: _statusTone()),
-        if (hasPdf)
-          AppBadge(
-            dense: true,
-            label: official.isEmpty ? 'E-fatura' : official,
-            tone: AppBadgeTone.success,
-          )
-        else
-          const AppBadge(
-            dense: true,
-            label: 'E-fatura yok',
-            tone: AppBadgeTone.neutral,
-          ),
-        if (description.isNotEmpty)
-          AppBadge(
-            dense: true,
-            label: description,
-            tone: AppBadgeTone.neutral,
-          ),
-      ],
-    );
-  }
-
-  Widget _amount(BuildContext context) {
-    final open = _open > 0.009;
-    return Text(
-      money.format(open ? _open : _total),
-      textAlign: TextAlign.end,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-        fontSize: 12.5,
-        fontWeight: FontWeight.w800,
-        color: open ? AppTheme.warning : AppTheme.success,
-      ),
-    );
-  }
-
-  Widget _actions() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        _YazilimIconButton(
-          tooltip: 'Düzenle',
-          icon: Icons.edit,
-          onPressed: onEdit,
-        ),
-        _YazilimIconButton(
-          tooltip: 'Kopyala',
-          icon: Icons.copy,
-          onPressed: onCopy,
-        ),
-        _YazilimIconButton(
-          tooltip: hasPdf ? 'E-faturayı değiştir' : 'E-fatura yükle',
-          icon: Icons.picture_as_pdf,
-          onPressed: onPdf,
-        ),
-        _YazilimIconButton(
-          tooltip: 'Ödeme linki',
-          icon: AppPhosphorIcons.link,
-          onPressed: _open > 0.009 ? onLink : null,
-        ),
-        _YazilimIconButton(
-          tooltip: 'Mail + e-fatura',
-          icon: AppPhosphorIcons.paperPlaneTilt,
-          onPressed: _open > 0.009 ? onMail : null,
-        ),
-      ],
-    );
-  }
-
-  String _dateLabel() {
-    final raw = (invoice['invoice_date'] ?? invoice['created_at'] ?? '')
-        .toString();
-    final parsed = DateTime.tryParse(raw);
-    if (parsed == null) return '';
-    return DateFormat('dd.MM.yyyy').format(parsed.toLocal());
-  }
-
-  String _statusLabel() {
-    return switch (_status) {
-      'paid' => 'Tahsil',
-      'partial' => 'Kısmi',
-      'draft' => 'Taslak',
-      'cancelled' => 'İptal',
-      _ => 'Açık',
-    };
-  }
-
-  AppBadgeTone _statusTone() {
-    return switch (_status) {
-      'paid' => AppBadgeTone.success,
-      'draft' => AppBadgeTone.neutral,
-      'cancelled' => AppBadgeTone.error,
-      _ => AppBadgeTone.warning,
-    };
-  }
-}
-
-class _YazilimIconButton extends StatelessWidget {
-  const _YazilimIconButton({
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    this.size = 36,
-    this.iconSize = 20,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback? onPressed;
-  final double size;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    final color = enabled ? AppTheme.primary : AppTheme.textMuted;
-    return Tooltip(
-      message: tooltip,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Material(
-          color: color.withValues(alpha: enabled ? 0.14 : 0.08),
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onPressed,
-            child: SizedBox(
-              width: size,
-              height: size,
-              child: Icon(icon, size: iconSize, color: color),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
