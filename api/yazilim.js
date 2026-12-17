@@ -13,6 +13,7 @@ const { sendEmail } = require('./_lib/mail');
 const {
   kuveytConfig,
   kuveytConfigError,
+  loadKuveytConfig,
   toMinorAmount,
   buildPayXml,
   buildProvisionXml,
@@ -71,9 +72,186 @@ async function ensureYazilimTables() {
     alter table public.yazilim_invoices
       add column if not exists external_invoice_number text,
       add column if not exists external_pdf_name text,
-      add column if not exists external_pdf bytea
+      add column if not exists external_pdf bytea,
+      add column if not exists customer_id uuid references public.customers(id),
+      add column if not exists invoice_date date not null default current_date,
+      add column if not exists due_date date,
+      add column if not exists notes text,
+      add column if not exists prices_include_vat boolean not null default false,
+      add column if not exists subtotal numeric(14, 2) not null default 0,
+      add column if not exists tax_total numeric(14, 2) not null default 0,
+      add column if not exists discount_total numeric(14, 2) not null default 0,
+      add column if not exists exchange_rate numeric(14, 6) not null default 1
+  `);
+  await query(`
+    create table if not exists public.yazilim_invoice_items (
+      id uuid primary key default gen_random_uuid(),
+      invoice_id uuid not null references public.yazilim_invoices(id) on delete cascade,
+      product_id uuid references public.products(id),
+      description text not null default '',
+      notes text,
+      quantity numeric(14, 4) not null default 1,
+      unit text not null default 'Adet',
+      unit_price numeric(14, 4) not null default 0,
+      tax_rate numeric(8, 4) not null default 20,
+      tax_amount numeric(14, 2) not null default 0,
+      discount_rate numeric(8, 4) not null default 0,
+      discount_amount numeric(14, 2) not null default 0,
+      line_total numeric(14, 2) not null default 0,
+      sort_order integer not null default 0,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await query(`
+    create index if not exists idx_yazilim_invoice_items_invoice
+      on public.yazilim_invoice_items (invoice_id, sort_order)
+  `);
+  await query(`
+    create table if not exists public.yazilim_pos_settings (
+      id uuid primary key default gen_random_uuid(),
+      mode text not null default 'test',
+      kuveyt_customer_id text,
+      merchant_id text,
+      user_name text,
+      password text,
+      updated_by uuid,
+      updated_at timestamptz not null default now()
+    )
   `);
   schemaReady = true;
+}
+
+function round2(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function num(value, fallback = 0) {
+  const n = Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parseYazilimLineItems(rawItems, pricesIncludeVat) {
+  const input = Array.isArray(rawItems) ? rawItems : [];
+  const rows = [];
+  let subtotal = 0;
+  let discountTotal = 0;
+  let taxTotal = 0;
+  for (let i = 0; i < input.length; i++) {
+    const item = input[i] || {};
+    const description = String(item.description || '').trim();
+    const quantity = num(item.quantity, 0);
+    if (!description || quantity <= 0) continue;
+    const taxRate = num(item.tax_rate ?? item.taxRate, 20);
+    const discountRate = num(item.discount_rate ?? item.discountRate, 0);
+    let unitPrice = num(item.unit_price ?? item.unitPrice, 0);
+    if (pricesIncludeVat && taxRate > 0) {
+      unitPrice = round2(unitPrice / (1 + taxRate / 100));
+    }
+    const lineSubtotal = round2(quantity * unitPrice);
+    const lineDiscount = round2(lineSubtotal * (discountRate / 100));
+    const afterDiscount = round2(lineSubtotal - lineDiscount);
+    const lineTax = round2(afterDiscount * (taxRate / 100));
+    const lineTotal = round2(afterDiscount + lineTax);
+    subtotal += lineSubtotal;
+    discountTotal += lineDiscount;
+    taxTotal += lineTax;
+    rows.push({
+      product_id: item.product_id ?? item.productId ?? null,
+      description,
+      notes: String(item.notes || '').trim() || null,
+      quantity,
+      unit: String(item.unit || 'Adet').trim() || 'Adet',
+      unit_price: unitPrice,
+      tax_rate: taxRate,
+      tax_amount: lineTax,
+      discount_rate: discountRate,
+      discount_amount: lineDiscount,
+      line_total: lineTotal,
+      sort_order: i,
+    });
+  }
+  subtotal = round2(subtotal);
+  discountTotal = round2(discountTotal);
+  taxTotal = round2(taxTotal);
+  const grandTotal = round2(subtotal - discountTotal + taxTotal);
+  return { rows, subtotal, discountTotal, taxTotal, grandTotal };
+}
+
+async function loadCustomerContact(customerId) {
+  if (!customerId) return null;
+  const result = await query(
+    `
+      select id, name, email, phone
+      from public.customers
+      where id = $1 and is_active = true
+      limit 1
+    `,
+    [customerId],
+  );
+  return result.rows[0] || null;
+}
+
+async function yazilimCustomerOpenBalance(customerId) {
+  if (!customerId) return 0;
+  const result = await query(
+    `
+      select coalesce(sum(grand_total - paid_amount), 0)::numeric as open_total
+      from public.yazilim_invoices
+      where is_active = true
+        and customer_id = $1
+        and status in ('open', 'partial', 'draft')
+        and grand_total - paid_amount > 0.009
+    `,
+    [customerId],
+  );
+  return round2(Number(result.rows[0]?.open_total || 0));
+}
+
+async function loadYazilimInvoiceDetail(invoiceId) {
+  if (!invoiceId) return null;
+  const invoice = await query(
+    `
+      select
+        id, customer_id, customer_name, customer_email, customer_phone,
+        invoice_number, description, currency, exchange_rate, prices_include_vat,
+        subtotal, tax_total, discount_total, grand_total, paid_amount, status,
+        invoice_date, due_date, notes, created_at,
+        external_invoice_number, external_pdf_name,
+        (external_pdf is not null) as has_external_pdf
+      from public.yazilim_invoices
+      where id = $1 and is_active = true
+    `,
+    [invoiceId],
+  );
+  if (!invoice.rows[0]) return null;
+  const items = await query(
+    `
+      select id, invoice_id, product_id, description, notes, quantity, unit,
+             unit_price, tax_rate, tax_amount, discount_rate, discount_amount,
+             line_total, sort_order
+      from public.yazilim_invoice_items
+      where invoice_id = $1
+      order by sort_order asc, created_at asc
+    `,
+    [invoiceId],
+  );
+  return { ...invoice.rows[0], yazilim_invoice_items: items.rows };
+}
+
+async function loadYazilimPosSettingsMasked() {
+  const result = await query(
+    `
+      select mode, kuveyt_customer_id, merchant_id, user_name,
+             (password is not null and password <> '') as has_password,
+             updated_at
+      from public.yazilim_pos_settings
+      order by updated_at desc
+      limit 1
+    `,
+  );
+  return result.rows[0] || null;
 }
 
 function getQuery(req) {
@@ -198,9 +376,9 @@ async function loadPayment(token) {
   return result.rows[0] || null;
 }
 
-function paymentForm(payment, error) {
+function paymentForm(payment, error, posMode = 'test') {
   const testNote =
-    kuveytConfig().mode === 'test'
+    posMode === 'test'
       ? '<p class="muted">Test ortamı. Banka dokümanındaki test kartı kullanılır. Canlı tahsilat değildir.</p>'
       : '';
   return htmlPage(
@@ -242,17 +420,18 @@ async function handlePublicPay(req, res, token) {
     );
     return;
   }
+  const posConfig = await loadKuveytConfig(query);
   if (req.method === 'GET') {
-    sendHtml(res, 200, paymentForm(payment));
+    sendHtml(res, 200, paymentForm(payment, '', posConfig.mode));
     return;
   }
   if (req.method !== 'POST') {
     sendHtml(res, 405, htmlPage('Hata', '<h1>Bu istek desteklenmiyor</h1>'));
     return;
   }
-  const configError = kuveytConfigError();
+  const configError = kuveytConfigError(posConfig);
   if (configError) {
-    sendHtml(res, 200, paymentForm(payment, configError));
+    sendHtml(res, 200, paymentForm(payment, configError, posConfig.mode));
     return;
   }
   const body = await readBody(req);
@@ -262,13 +441,13 @@ async function handlePublicPay(req, res, token) {
   const cardCvv = String(body.cardCvv || '').replace(/\D/g, '');
   const cardName = String(body.cardName || '').trim();
   if (cardNumber.length < 15 || cardMonth.length !== 2 || cardYear.length !== 2 || cardCvv.length < 3 || !cardName) {
-    sendHtml(res, 200, paymentForm(payment, 'Kart bilgisi eksik.'));
+    sendHtml(res, 200, paymentForm(payment, 'Kart bilgisi eksik.', posConfig.mode));
     return;
   }
   const base = publicBaseUrl(req);
   const okUrl = `${base}/api/yazilim?action=ok&token=${encodeURIComponent(token)}`;
   const failUrl = `${base}/api/yazilim?action=fail&token=${encodeURIComponent(token)}`;
-  const config = kuveytConfig();
+  const config = posConfig;
   const xml = buildPayXml({
     config,
     okUrl,
@@ -387,7 +566,7 @@ async function handleCallback(req, res, token, failed) {
     sendHtml(res, 200, htmlPage('Tutar uyuşmuyor', '<h1>Ödeme tutarı uyuşmadığı için alınmadı</h1>'));
     return;
   }
-  const config = kuveytConfig();
+  const config = await loadKuveytConfig(query);
   const configError = kuveytConfigError(config);
   if (configError) {
     await markFailed(payment, 'config', configError);
@@ -439,8 +618,24 @@ async function handleCrm(req, res) {
   }
   const params = getQuery(req);
   const action = String(params.action || '').trim();
+  const posConfig = await loadKuveytConfig(query);
   if (req.method === 'GET') {
     const view = String(params.view || 'fatura');
+    if (view === 'settings') {
+      const settings = await loadYazilimPosSettingsMasked();
+      return ok(req, res, { settings, mode: posConfig.mode });
+    }
+    if (view === 'customer_balance') {
+      const customerId = String(params.customerId || '').trim();
+      const openTotal = await yazilimCustomerOpenBalance(customerId);
+      return ok(req, res, { customerId, openTotal });
+    }
+    if (view === 'invoice') {
+      const invoiceId = String(params.id || '').trim();
+      const detail = await loadYazilimInvoiceDetail(invoiceId);
+      if (!detail) return badRequest(req, res, 'Fatura bulunamadı.');
+      return ok(req, res, { invoice: detail, mode: posConfig.mode });
+    }
     if (view === 'sanal_pos' || view === 'tahsilat') {
       const statuses = view === 'tahsilat' ? ['paid'] : ['pending', 'awaiting_3d', 'failed'];
       const result = await query(
@@ -456,14 +651,14 @@ async function handleCrm(req, res) {
         `,
         [statuses],
       );
-      return ok(req, res, { payments: result.rows, mode: kuveytConfig().mode });
+      return ok(req, res, { payments: result.rows, mode: posConfig.mode });
     }
     const onlyOpen = view === 'acik';
     const result = await query(
       `
         select
-          id, customer_name, customer_email, customer_phone, invoice_number,
-          description, currency, grand_total, paid_amount, status, created_at,
+          id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
+          description, currency, grand_total, paid_amount, status, created_at, invoice_date,
           external_invoice_number, external_pdf_name,
           (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
@@ -474,10 +669,267 @@ async function handleCrm(req, res) {
       `,
       [onlyOpen],
     );
-    return ok(req, res, { invoices: result.rows, mode: kuveytConfig().mode });
+    return ok(req, res, { invoices: result.rows, mode: posConfig.mode });
   }
   if (req.method !== 'POST') return badRequest(req, res, 'İstek desteklenmiyor.');
   const body = await readBody(req);
+  if (action === 'settings') {
+    const mode =
+      String(body.mode || 'test').trim().toLowerCase() === 'live' ? 'live' : 'test';
+    const kuveytCustomerId = String(
+      body.kuveytCustomerId || body.customerId || '',
+    ).trim();
+    const merchantId = String(body.merchantId || '').trim();
+    const userName = String(body.userName || body.username || '').trim();
+  const passwordRaw = body.password;
+    const existing = await query(
+      `select id, password from public.yazilim_pos_settings order by updated_at desc limit 1`,
+    );
+    const keepPassword =
+      passwordRaw === undefined ||
+      passwordRaw === null ||
+      String(passwordRaw) === '••••••••' ||
+      String(passwordRaw).trim() === '';
+    const password = keepPassword
+      ? existing.rows[0]?.password || ''
+      : String(passwordRaw);
+    if (existing.rows[0]) {
+      await query(
+        `
+          update public.yazilim_pos_settings
+          set mode = $2,
+              kuveyt_customer_id = $3,
+              merchant_id = $4,
+              user_name = $5,
+              password = coalesce(nullif($6, ''), password),
+              updated_by = $7,
+              updated_at = now()
+          where id = $1
+        `,
+        [
+          existing.rows[0].id,
+          mode,
+          kuveytCustomerId,
+          merchantId,
+          userName,
+          keepPassword ? '' : password,
+          user.id,
+        ],
+      );
+    } else {
+      await query(
+        `
+          insert into public.yazilim_pos_settings
+            (mode, kuveyt_customer_id, merchant_id, user_name, password, updated_by)
+          values ($1, $2, $3, $4, $5, $6)
+        `,
+        [mode, kuveytCustomerId, merchantId, userName, password, user.id],
+      );
+    }
+    const settings = await loadYazilimPosSettingsMasked();
+    const freshConfig = await loadKuveytConfig(query);
+    return ok(req, res, { settings, mode: freshConfig.mode });
+  }
+  if (action === 'save') {
+    const invoiceId = String(body.id || body.invoiceId || '').trim();
+    const customerId = String(body.customer_id || body.customerId || '').trim();
+    const status = String(body.status || 'open').trim() === 'draft' ? 'draft' : 'open';
+    const currency = String(body.currency || 'TRY').trim().toUpperCase() || 'TRY';
+    const exchangeRate = num(body.exchange_rate ?? body.exchangeRate, 1);
+    const pricesIncludeVat =
+      body.prices_include_vat === true ||
+      String(body.prices_include_vat) === 'true' ||
+      body.pricesIncludeVat === true;
+    const invoiceDate = String(body.invoice_date || body.invoiceDate || '').slice(0, 10);
+    const dueDateRaw = String(body.due_date || body.dueDate || '').slice(0, 10);
+    const notes = String(body.notes || '').trim();
+    const parsed = parseYazilimLineItems(body.items || body.rows, pricesIncludeVat);
+    if (!customerId) return badRequest(req, res, 'Cari seçin.');
+    if (!parsed.rows.length) return badRequest(req, res, 'En az bir kalem gerekli.');
+    if (parsed.grandTotal <= 0) return badRequest(req, res, 'Fatura tutarı geçersiz.');
+    const customer = await loadCustomerContact(customerId);
+    if (!customer) return badRequest(req, res, 'Cari bulunamadı.');
+    const email = String(customer.email || '').trim();
+    const phone = String(customer.phone || '').trim();
+    if (status !== 'draft' && !email) {
+      return badRequest(req, res, '3D Secure için caride e-posta gerekli.');
+    }
+    if (invoiceId) {
+      const current = await loadYazilimInvoice(invoiceId, false);
+      if (!current) return badRequest(req, res, 'Fatura bulunamadı.');
+      if (Number(current.paid_amount || 0) > 0.009) {
+        return badRequest(req, res, 'Tahsilatı olan Yazılım faturası düzenlenemez.');
+      }
+    }
+    const description =
+      parsed.rows.map((row) => row.description).filter(Boolean).slice(0, 3).join(' · ') ||
+      notes ||
+      'Yazılım faturası';
+    const invoiceNumber = invoiceId
+      ? (
+          await query(`select invoice_number from public.yazilim_invoices where id = $1`, [
+            invoiceId,
+          ])
+        ).rows[0]?.invoice_number
+      : await nextInvoiceNumber();
+    if (!invoiceNumber) return badRequest(req, res, 'Fatura numarası üretilemedi.');
+    let savedId = invoiceId;
+    if (invoiceId) {
+      await query(
+        `
+          update public.yazilim_invoices
+          set customer_id = $2,
+              customer_name = $3,
+              customer_email = $4,
+              customer_phone = $5,
+              description = $6,
+              currency = $7,
+              exchange_rate = $8,
+              prices_include_vat = $9,
+              subtotal = $10,
+              tax_total = $11,
+              discount_total = $12,
+              grand_total = $13,
+              status = $14,
+              invoice_date = coalesce(nullif($15, '')::date, current_date),
+              due_date = nullif($16, '')::date,
+              notes = nullif($17, '')
+          where id = $1 and is_active = true
+        `,
+        [
+          invoiceId,
+          customerId,
+          customer.name,
+          email || null,
+          phone || null,
+          description,
+          currency,
+          currency === 'TRY' ? 1 : exchangeRate,
+          pricesIncludeVat,
+          parsed.subtotal,
+          parsed.taxTotal,
+          parsed.discountTotal,
+          parsed.grandTotal,
+          status,
+          invoiceDate,
+          dueDateRaw,
+          notes,
+        ],
+      );
+      await query(`delete from public.yazilim_invoice_items where invoice_id = $1`, [
+        invoiceId,
+      ]);
+    } else {
+      const inserted = await query(
+        `
+          insert into public.yazilim_invoices (
+            customer_id, customer_name, customer_email, customer_phone,
+            invoice_number, description, currency, exchange_rate, prices_include_vat,
+            subtotal, tax_total, discount_total, grand_total, status,
+            invoice_date, due_date, notes
+          ) values (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9,
+            $10, $11, $12, $13, $14,
+            coalesce(nullif($15, '')::date, current_date), nullif($16, '')::date, nullif($17, '')
+          )
+          returning id
+        `,
+        [
+          customerId,
+          customer.name,
+          email || null,
+          phone || null,
+          invoiceNumber,
+          description,
+          currency,
+          currency === 'TRY' ? 1 : exchangeRate,
+          pricesIncludeVat,
+          parsed.subtotal,
+          parsed.taxTotal,
+          parsed.discountTotal,
+          parsed.grandTotal,
+          status,
+          invoiceDate,
+          dueDateRaw,
+          notes,
+        ],
+      );
+      savedId = inserted.rows[0]?.id;
+    }
+    for (const row of parsed.rows) {
+      await query(
+        `
+          insert into public.yazilim_invoice_items (
+            invoice_id, product_id, description, notes, quantity, unit,
+            unit_price, tax_rate, tax_amount, discount_rate, discount_amount,
+            line_total, sort_order
+          ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        `,
+        [
+          savedId,
+          row.product_id || null,
+          row.description,
+          row.notes,
+          row.quantity,
+          row.unit,
+          row.unit_price,
+          row.tax_rate,
+          row.tax_amount,
+          row.discount_rate,
+          row.discount_amount,
+          row.line_total,
+          row.sort_order,
+        ],
+      );
+    }
+    const detail = await loadYazilimInvoiceDetail(savedId);
+    return ok(req, res, { invoice: detail });
+  }
+  if (action === 'copy') {
+    const sourceId = String(body.invoiceId || body.id || '').trim();
+    const source = await loadYazilimInvoiceDetail(sourceId);
+    if (!source) return badRequest(req, res, 'Kopyalanacak fatura bulunamadı.');
+    const invoiceNumber = await nextInvoiceNumber();
+    const inserted = await query(
+      `
+        insert into public.yazilim_invoices (
+          customer_id, customer_name, customer_email, customer_phone,
+          invoice_number, description, currency, exchange_rate, prices_include_vat,
+          subtotal, tax_total, discount_total, grand_total, status,
+          invoice_date, due_date, notes
+        )
+        select
+          customer_id, customer_name, customer_email, customer_phone,
+          $2, description, currency, exchange_rate, prices_include_vat,
+          subtotal, tax_total, discount_total, grand_total, 'open',
+          current_date, due_date, notes
+        from public.yazilim_invoices
+        where id = $1
+        returning id
+      `,
+      [sourceId, invoiceNumber],
+    );
+    const newId = inserted.rows[0]?.id;
+    if (!newId) return badRequest(req, res, 'Kopya oluşturulamadı.');
+    await query(
+      `
+        insert into public.yazilim_invoice_items (
+          invoice_id, product_id, description, notes, quantity, unit,
+          unit_price, tax_rate, tax_amount, discount_rate, discount_amount,
+          line_total, sort_order
+        )
+        select
+          $2, product_id, description, notes, quantity, unit,
+          unit_price, tax_rate, tax_amount, discount_rate, discount_amount,
+          line_total, sort_order
+        from public.yazilim_invoice_items
+        where invoice_id = $1
+      `,
+      [sourceId, newId],
+    );
+    const detail = await loadYazilimInvoiceDetail(newId);
+    return ok(req, res, { invoice: detail });
+  }
   if (action === 'create') {
     const name = String(body.customerName || '').trim();
     const email = String(body.email || '').trim();

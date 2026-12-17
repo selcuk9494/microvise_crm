@@ -21,7 +21,7 @@ function kuveytMode() {
   return raw === 'live' || raw === 'production' ? 'live' : 'test';
 }
 
-function kuveytConfig() {
+function kuveytConfigFromEnv() {
   const mode = kuveytMode();
   const testDefaults =
     mode === 'test'
@@ -48,7 +48,61 @@ function kuveytConfig() {
   };
 }
 
-function kuveytConfigError(config = kuveytConfig()) {
+/** Ortam değişkenleri + test sandbox varsayılanları (senkron). */
+function kuveytConfig() {
+  return kuveytConfigFromEnv();
+}
+
+/**
+ * Önce public.yazilim_pos_settings, sonra ortam değişkenleri.
+ * Innovation sanal POS veya finance tablolarına dokunmaz.
+ */
+async function loadKuveytConfig(queryFn) {
+  const envFallback = kuveytConfigFromEnv();
+  if (typeof queryFn !== 'function') return envFallback;
+  try {
+    await queryFn(`
+      create table if not exists public.yazilim_pos_settings (
+        id uuid primary key default gen_random_uuid(),
+        mode text not null default 'test',
+        kuveyt_customer_id text,
+        merchant_id text,
+        user_name text,
+        password text,
+        updated_by uuid,
+        updated_at timestamptz not null default now()
+      )
+    `);
+    const result = await queryFn(
+      `
+        select mode, kuveyt_customer_id, merchant_id, user_name, password
+        from public.yazilim_pos_settings
+        order by updated_at desc
+        limit 1
+      `,
+    );
+    const row = result.rows[0];
+    if (!row) return envFallback;
+    const mode =
+      String(row.mode || '').trim().toLowerCase() === 'live' ? 'live' : 'test';
+    const merged = {
+      mode,
+      customerId: String(row.kuveyt_customer_id || envFallback.customerId).trim(),
+      merchantId: String(row.merchant_id || envFallback.merchantId).trim(),
+      userName: String(row.user_name || envFallback.userName).trim(),
+      password: row.password != null && String(row.password).length > 0
+        ? String(row.password)
+        : envFallback.password,
+      payUrl: mode === 'live' ? LIVE_PAY_URL : TEST_PAY_URL,
+      provisionUrl: mode === 'live' ? LIVE_PROVISION_URL : TEST_PROVISION_URL,
+    };
+  return merged;
+  } catch (_) {
+    return envFallback;
+  }
+}
+
+function kuveytConfigError(config = kuveytConfigFromEnv()) {
   if (!config.customerId || !config.merchantId || !config.userName || !config.password) {
     return 'Kuveyt Türk sanal POS bilgisi yok. KUVEYT_CUSTOMER_ID, KUVEYT_MERCHANT_ID, KUVEYT_USERNAME ve KUVEYT_PASSWORD tanımlayın.';
   }
@@ -224,6 +278,8 @@ function xmlTag(xml, tag) {
 
 module.exports = {
   kuveytConfig,
+  kuveytConfigFromEnv,
+  loadKuveytConfig,
   kuveytConfigError,
   sha1Base64,
   payHash,

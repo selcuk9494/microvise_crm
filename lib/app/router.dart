@@ -38,6 +38,8 @@ import '../features/service/service_detail_screen.dart';
 import '../features/setup/setup_required_screen.dart';
 import '../features/shell/active_company.dart';
 import '../features/shell/app_shell.dart';
+import '../features/yazilim/yazilim_invoice_form_screen.dart';
+import '../features/yazilim/yazilim_settings_screen.dart';
 import '../features/yazilim/yazilim_screen.dart';
 import '../features/tsm_log/tsm_log_screen.dart';
 import '../features/work_orders/work_orders_kanban_screen.dart';
@@ -320,6 +322,34 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               path: 'tahsilat',
               pageBuilder: (context, state) => const NoTransitionPage(
                 child: YazilimScreen(section: 'tahsilat'),
+              ),
+            ),
+            GoRoute(
+              path: 'fatura/yeni',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimInvoiceFormScreen(),
+              ),
+            ),
+            GoRoute(
+              path: 'fatura/duzenle/:id',
+              pageBuilder: (context, state) => NoTransitionPage(
+                child: YazilimInvoiceFormScreen(
+                  invoiceId: state.pathParameters['id'],
+                ),
+              ),
+            ),
+            GoRoute(
+              path: 'fatura/kopyala/:id',
+              pageBuilder: (context, state) => NoTransitionPage(
+                child: YazilimInvoiceFormScreen(
+                  copyFromId: state.pathParameters['id'],
+                ),
+              ),
+            ),
+            GoRoute(
+              path: 'ayarlar',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimSettingsScreen(),
               ),
             ),
           ],

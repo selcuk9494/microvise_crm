@@ -2348,6 +2348,12 @@ const _yazilimNavItems = <_NavItem>[
     icon: AppPhosphorIcons.coins,
     pageKey: 'yazilim',
   ),
+  _NavItem(
+    path: '/yazilim/ayarlar',
+    label: 'Sanal POS ayarları',
+    icon: AppPhosphorIcons.slidersHorizontal,
+    pageKey: 'yazilim',
+  ),
 ];
 
 final _navItems = <_NavItem>[

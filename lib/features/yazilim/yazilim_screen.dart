@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../app/theme/app_theme.dart';
@@ -84,95 +85,19 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     }
   }
 
-  Future<void> _createInvoice() async {
-    final name = TextEditingController();
-    final email = TextEditingController();
-    final phone = TextEditingController();
-    final amount = TextEditingController();
-    final description = TextEditingController();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Yazılım faturası'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Cari'),
-              ),
-              TextField(
-                controller: email,
-                decoration: const InputDecoration(labelText: 'E-posta'),
-              ),
-              TextField(
-                controller: phone,
-                decoration: const InputDecoration(labelText: 'Telefon'),
-              ),
-              TextField(
-                controller: amount,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Tutar TRY'),
-              ),
-              TextField(
-                controller: description,
-                decoration: const InputDecoration(labelText: 'Açıklama'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kaydet'),
-          ),
-        ],
-      ),
-    );
-    if (saved != true || !mounted) {
-      name.dispose();
-      email.dispose();
-      phone.dispose();
-      amount.dispose();
-      description.dispose();
-      return;
-    }
-    final api = ref.read(apiClientProvider);
-    try {
-      await api?.postJson(
-        '/yazilim',
-        queryParameters: {'action': 'create'},
-        body: {
-          'customerName': name.text.trim(),
-          'email': email.text.trim(),
-          'phone': phone.text.trim(),
-          'amount': amount.text.trim(),
-          'description': description.text.trim(),
-        },
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Yazılım faturası kaydedildi.')),
-      );
-      await _load();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fatura kaydedilemedi: $error')),
-      );
-    } finally {
-      name.dispose();
-      email.dispose();
-      phone.dispose();
-      amount.dispose();
-      description.dispose();
-    }
+  Future<void> _openNewInvoice() async {
+    final saved = await context.push<bool>('/yazilim/fatura/yeni');
+    if (saved == true && mounted) await _load();
+  }
+
+  Future<void> _openEditInvoice(String id) async {
+    final saved = await context.push<bool>('/yazilim/fatura/duzenle/$id');
+    if (saved == true && mounted) await _load();
+  }
+
+  Future<void> _copyInvoice(String id) async {
+    final saved = await context.push<bool>('/yazilim/fatura/kopyala/$id');
+    if (saved == true && mounted) await _load();
   }
 
   Future<void> _createLink(String invoiceId) async {
@@ -220,7 +145,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       actions: [
         if (widget.section == 'fatura')
           FilledButton(
-            onPressed: _loading ? null : _createInvoice,
+            onPressed: _loading ? null : _openNewInvoice,
             child: const Text('Yeni fatura'),
           ),
       ],
@@ -272,6 +197,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  OutlinedButton(
+                    onPressed: () => _openEditInvoice('${invoice['id']}'),
+                    child: const Text('Düzenle'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _copyInvoice('${invoice['id']}'),
+                    child: const Text('Kopyala'),
+                  ),
                   OutlinedButton(
                     onPressed: () => _uploadPdf(invoice),
                     child: Text(_hasPdf(invoice) ? 'E-faturayı değiştir' : 'Kıbrıs e-faturası yükle'),

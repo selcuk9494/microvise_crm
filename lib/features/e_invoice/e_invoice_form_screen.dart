@@ -110,10 +110,16 @@ class EInvoiceFormScreen extends ConsumerStatefulWidget {
     super.key,
     required this.invoiceType,
     this.initialInvoice,
+    this.yazilimMode = false,
+    this.yazilimEditId,
   });
 
   final String invoiceType;
   final Invoice? initialInvoice;
+
+  /// Microvise Yazılım: kayıt yalnızca yazilim_* API'sine gider.
+  final bool yazilimMode;
+  final String? yazilimEditId;
 
   @override
   ConsumerState<EInvoiceFormScreen> createState() => _EInvoiceFormScreenState();
@@ -139,11 +145,21 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
   Map<String, double> _rates = const {};
 
   bool get _isSales => widget.invoiceType == 'sales';
-  bool get _isEditing => widget.initialInvoice != null;
+  bool get _yazilimMode => widget.yazilimMode;
+  bool get _isEditing =>
+      widget.yazilimMode
+          ? (widget.yazilimEditId != null && widget.yazilimEditId!.isNotEmpty)
+          : widget.initialInvoice != null;
   bool get _isReadOnly {
     final invoice = widget.initialInvoice;
+    if (_yazilimMode) {
+      return invoice != null && invoice.paidAmount > 0.009;
+    }
     return invoice != null && !invoice.canEditRecord;
   }
+
+  double? _yazilimCustomerOpen;
+  String? _yazilimOpenCustomerId;
 
   double get _subtotal =>
       _items.fold(0, (sum, item) => sum + item.subtotal(_pricesIncludeVat));
@@ -191,9 +207,49 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                 ),
         );
     } else {
-      _currency = _isSales ? 'USD' : 'TRY';
+      _currency = _yazilimMode ? 'TRY' : (_isSales ? 'USD' : 'TRY');
     }
     _loadRates();
+    if (_yazilimMode && _customerId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _refreshYazilimCustomerOpen(_customerId);
+      });
+    }
+  }
+
+  Future<void> _refreshYazilimCustomerOpen(String? customerId) async {
+    if (!_yazilimMode || customerId == null || customerId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _yazilimCustomerOpen = null;
+          _yazilimOpenCustomerId = null;
+        });
+      }
+      return;
+    }
+    if (_yazilimOpenCustomerId == customerId && _yazilimCustomerOpen != null) {
+      return;
+    }
+    final api = ref.read(apiClientProvider);
+    if (api == null) return;
+    try {
+      final data = await api.getJson(
+        '/yazilim',
+        queryParameters: {'view': 'customer_balance', 'customerId': customerId},
+      );
+      final open = double.tryParse('${data['openTotal']}') ?? 0;
+      if (!mounted) return;
+      setState(() {
+        _yazilimCustomerOpen = open;
+        _yazilimOpenCustomerId = customerId;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _yazilimCustomerOpen = null;
+        _yazilimOpenCustomerId = customerId;
+      });
+    }
   }
 
   Future<void> _loadRates() async {
@@ -284,6 +340,11 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
   Widget? _viewOnlyBanner() {
     if (!_isReadOnly) return null;
     final invoice = widget.initialInvoice!;
+  final message = _yazilimMode
+        ? 'Bu Yazılım faturasında tahsilat var; içerik salt okunur. '
+            'Kıbrıs / Innovation cari kaydı etkilenmez.'
+        : 'Görüntüleme: bu fatura kilitli (${invoice.recordProtectionReason}). '
+            'Maliye kaydı değiştirilmez; satırlar salt okunur.';
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Material(
@@ -291,9 +352,26 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
         borderRadius: BorderRadius.circular(12),
         child: Padding(
           padding: const EdgeInsets.all(12),
+          child: Text(message),
+        ),
+      ),
+    );
+  }
+
+  Widget? _yazilimOpenBalanceBanner() {
+    if (!_yazilimMode || _yazilimCustomerOpen == null) return null;
+    final money = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Material(
+        color: AppTheme.softTint(AppTheme.primary, alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
           child: Text(
-            'Görüntüleme: bu fatura kilitli (${invoice.recordProtectionReason}). '
-            'Maliye kaydı değiştirilmez; satırlar salt okunur.',
+            'Yazılım açık cari (yalnızca Türkiye faturaları): '
+            '${money.format(_yazilimCustomerOpen)}. '
+            'Innovation bakiyesi gösterilmez.',
           ),
         ),
       ),
@@ -336,7 +414,13 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     final apiEnvironmentLabel = isProduction ? 'canlı' : 'test';
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isMobileLayout = screenWidth < 980;
-    final title = _isReadOnly
+    final title = _yazilimMode
+        ? (_isReadOnly
+              ? 'Yazılım faturası — görüntüle'
+              : _isEditing
+              ? 'Yazılım faturası — düzenle'
+              : 'Yazılım faturası')
+        : _isReadOnly
         ? (isMobileLayout
               ? (_isSales ? 'Faturayı görüntüle' : 'Alış görüntüle')
               : '${_isSales ? 'Satış e-faturası' : 'Alış faturası'} — görüntüle')
@@ -362,6 +446,8 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
       onSaveDraft: () => _save(status: 'draft'),
       onSaveOpen: () => _save(status: 'open'),
       apiEnvironmentLabel: apiEnvironmentLabel,
+      hideMaliyeSend: _yazilimMode,
+      openButtonLabel: _yazilimMode ? 'Faturayı Kaydet' : null,
     );
 
     return Scaffold(
@@ -413,6 +499,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                   setState(() => _sendAfterSave = value),
               onSaveDraft: () => _save(status: 'draft'),
               onSaveOpen: () => _save(status: 'open'),
+              hideMaliyeSend: _yazilimMode,
             )
           : null,
       body: Form(
@@ -426,7 +513,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 120),
                 children: [
                   if (_viewOnlyBanner() case final banner?) banner,
-                  if (_sapCorrectionBanner() case final banner?) banner,
+                  if (_yazilimOpenBalanceBanner() case final yazilimBanner?)
+                    yazilimBanner,
+                  if (!_yazilimMode)
+                    if (_sapCorrectionBanner() case final banner?) banner,
                   IgnorePointer(
                     ignoring: _isReadOnly,
                     child: Column(
@@ -441,8 +531,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                           dueDate: _dueDate,
                           currency: _currency,
                           exchangeRateController: _exchangeRateController,
-                          onCustomerSelected: (customer) =>
-                              setState(() => _customerId = customer?.id),
+                          onCustomerSelected: (customer) {
+                            setState(() => _customerId = customer?.id);
+                            _refreshYazilimCustomerOpen(customer?.id);
+                          },
                           onCreateCustomer: _createCustomer,
                           onInvoiceDateChanged: (value) => setState(
                             () => _invoiceDate = normalizeAppDate(value),
@@ -528,7 +620,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
               children: [
                 if (_viewOnlyBanner() case final banner?) banner,
-                if (_sapCorrectionBanner() case final banner?) banner,
+                if (_yazilimOpenBalanceBanner() case final yazilimBanner?)
+                  yazilimBanner,
+                if (!_yazilimMode)
+                  if (_sapCorrectionBanner() case final banner?) banner,
                 IgnorePointer(
                   ignoring: _isReadOnly,
                   child: Column(
@@ -550,8 +645,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                                 customers: customers,
                                 selectedCustomerId: _customerId,
                                 label: _isSales ? 'Müşteri' : 'Tedarikçi',
-                                onSelected: (customer) =>
-                                    setState(() => _customerId = customer?.id),
+                                onSelected: (customer) {
+                                  setState(() => _customerId = customer?.id);
+                                  _refreshYazilimCustomerOpen(customer?.id);
+                                },
                                 onCreateNew: _createCustomer,
                               ),
                               loading: () => const LinearProgressIndicator(),
@@ -785,7 +882,12 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
   }
 
   Future<void> _save({required String status}) async {
-    if (widget.initialInvoice != null &&
+    if (_yazilimMode) {
+      if (_isReadOnly) {
+        _showMessage('Tahsilatı olan Yazılım faturası düzenlenemez.');
+        return;
+      }
+    } else if (widget.initialInvoice != null &&
         !widget.initialInvoice!.canEditRecord) {
       _showMessage(
         'Bu fatura görüntüleme modunda (${widget.initialInvoice!.recordProtectionReason}). '
@@ -830,6 +932,49 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     try {
       await _ensureCurrentExchangeRate();
       if (!mounted) return;
+
+      if (_yazilimMode) {
+        await apiClient.postJson(
+          '/yazilim',
+          queryParameters: {'action': 'save'},
+          body: {
+            if (widget.yazilimEditId != null &&
+                widget.yazilimEditId!.isNotEmpty)
+              'id': widget.yazilimEditId,
+            'customer_id': _customerId,
+            'status': status,
+            'currency': _currency,
+            'exchange_rate': _currency == 'TRY' ? 1 : _exchangeRate,
+            'prices_include_vat': _pricesIncludeVat,
+            'invoice_date': _dateIso(_invoiceDate),
+            'due_date': _dueDate == null ? null : _dateIso(_dueDate!),
+            'notes': _notesController.text.trim().isEmpty
+                ? null
+                : _notesController.text.trim(),
+            'items': [
+              for (final item in validItems)
+                {
+                  'product_id': item.productId,
+                  'description': item.description,
+                  'notes': item.notes.isEmpty ? null : item.notes,
+                  'quantity': item.quantity,
+                  'unit': item.unit,
+                  'unit_price': item.unitPrice,
+                  'tax_rate': item.taxRate ?? 0,
+                  'discount_rate': item.discountRate,
+                },
+            ],
+          },
+        );
+        if (!mounted) return;
+        _showMessage(
+          status == 'draft'
+              ? 'Yazılım faturası taslak olarak kaydedildi.'
+              : 'Yazılım faturası kaydedildi.',
+        );
+        Navigator.of(context).pop(true);
+        return;
+      }
 
       final invoiceNumber = _isEditing
           ? widget.initialInvoice!.invoiceNumber
@@ -2633,6 +2778,7 @@ class _MobileSaveBar extends StatelessWidget {
     required this.onSaveDraft,
     required this.onSaveOpen,
     this.readOnly = false,
+    this.hideMaliyeSend = false,
   });
 
   final double grandTotal;
@@ -2645,6 +2791,7 @@ class _MobileSaveBar extends StatelessWidget {
   final VoidCallback onSaveDraft;
   final VoidCallback onSaveOpen;
   final bool readOnly;
+  final bool hideMaliyeSend;
 
   @override
   Widget build(BuildContext context) {
@@ -2663,7 +2810,7 @@ class _MobileSaveBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isSales && !readOnly)
+              if (isSales && !readOnly && !hideMaliyeSend)
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -2741,6 +2888,8 @@ class _SummaryPanel extends StatelessWidget {
     required this.onSaveOpen,
     required this.apiEnvironmentLabel,
     this.readOnly = false,
+    this.hideMaliyeSend = false,
+    this.openButtonLabel,
   });
 
   final double subtotal;
@@ -2758,6 +2907,8 @@ class _SummaryPanel extends StatelessWidget {
   final VoidCallback onSaveOpen;
   final String apiEnvironmentLabel;
   final bool readOnly;
+  final bool hideMaliyeSend;
+  final String? openButtonLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -2796,7 +2947,7 @@ class _SummaryPanel extends StatelessWidget {
             isTotal: true,
           ),
           const Gap(12),
-          if (!readOnly && isSales)
+          if (!readOnly && isSales && !hideMaliyeSend)
             SwitchListTile(
               value: sendAfterSave,
               onChanged: saving ? null : onSendAfterSaveChanged,
@@ -2813,7 +2964,8 @@ class _SummaryPanel extends StatelessWidget {
             FilledButton(
               onPressed: saving ? null : onSaveOpen,
               child: Text(
-                isSales ? 'Faturayı Oluştur' : 'Alış Faturasını Kaydet',
+                openButtonLabel ??
+                    (isSales ? 'Faturayı Oluştur' : 'Alış Faturasını Kaydet'),
               ),
             ),
           ],
