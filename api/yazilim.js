@@ -275,8 +275,16 @@ async function loadYazilimPosSettingsMasked() {
   return {
     ...row,
     kuveyt_customer_id: String(row.kuveyt_customer_id || '').replace(/\D/g, ''),
-    merchant_id: String(row.merchant_id || '').replace(/\D/g, ''),
+    merchant_id: storedMerchantId(row.merchant_id),
   };
+}
+
+function storedMerchantId(value) {
+  const raw = String(value || '').trim();
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  const prefix = /^[vV]/.test(raw) ? raw[0] : '';
+  return prefix ? `${prefix}${digits}` : digits;
 }
 
 function getQuery(req) {
@@ -533,6 +541,13 @@ async function handlePublicPay(req, res, token) {
   sendHtml(res, 200, bankHtml || htmlPage('Banka yanıtı yok', '<h1>Kuveyt Türk yanıt vermedi</h1>'));
 }
 
+function bankText(value) {
+  return String(value || '')
+    .replace(/\+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function markFailed(payment, code, message) {
   await query(
     `
@@ -604,7 +619,7 @@ async function handleCallback(req, res, token, failed) {
     raw = decodeURIComponent(raw);
   } catch (_) {}
   const code = xmlTag(raw, 'ResponseCode');
-  const message = xmlTag(raw, 'ResponseMessage');
+  const message = bankText(xmlTag(raw, 'ResponseMessage'));
   const md = xmlTag(raw, 'MD');
   const bankAmount = xmlTag(raw, 'Amount');
   if (failed || code !== '00' || !md) {
@@ -637,7 +652,7 @@ async function handleCallback(req, res, token, failed) {
   });
   const provision = await postXml(config.provisionUrl, xml);
   const provisionCode = xmlTag(provision, 'ResponseCode');
-  const provisionMessage = xmlTag(provision, 'ResponseMessage');
+  const provisionMessage = bankText(xmlTag(provision, 'ResponseMessage'));
   if (provisionCode !== '00') {
     await markFailed(payment, provisionCode, provisionMessage || 'Provizyon alınamadı');
     sendHtml(
@@ -734,9 +749,13 @@ async function handleCrm(req, res) {
     const kuveytCustomerId = String(
       body.kuveytCustomerId || body.customerId || '',
     ).replace(/\D/g, '');
-    const merchantId = String(body.merchantId || '').replace(/\D/g, '');
+    const merchantId = storedMerchantId(body.merchantId);
     if (!kuveytCustomerId || !merchantId) {
-      return badRequest(req, res, 'CustomerId ve MerchantId yalnızca rakam olmalı.');
+      return badRequest(
+        req,
+        res,
+        'CustomerId rakam olmalı. MerchantId rakam olmalı; başına v eklenebilir.',
+      );
     }
     const userName = String(body.userName || body.username || '').trim();
   const passwordRaw = body.password;

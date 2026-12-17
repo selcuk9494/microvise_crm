@@ -172,13 +172,17 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
                         controller: _merchantId,
                         decoration: const InputDecoration(
                           labelText: 'MerchantId',
-                          helperText: 'Yalnızca rakam. Başındaki harf bankaya gitmez.',
+                          helperText: 'Başına v yazılabilir (v0003007). Kayıtta durur.',
+                          helperMaxLines: 2,
                         ),
                       ),
                       TextField(
                         controller: _userName,
                         decoration: const InputDecoration(
                           labelText: 'UserName',
+                          helperText:
+                              'kurumsal.kuveytturk.com.tr → Kullanıcı İşlemleri → Kullanıcı Ekle. Rolü API olan kullanıcı. Panel girişi bankaya gitmez.',
+                          helperMaxLines: 3,
                         ),
                       ),
                       TextField(
