@@ -32,6 +32,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   List<Map<String, dynamic>> _invoices = const [];
   List<Map<String, dynamic>> _payments = const [];
   String _mode = 'test';
+  String _query = '';
+  String _statusFilter = 'all';
+  String _pdfFilter = 'all';
+  final _queryController = TextEditingController();
 
   bool get _showsPayments =>
       widget.section == 'sanal_pos' || widget.section == 'tahsilat';
@@ -40,6 +44,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
   }
 
   @override
@@ -162,33 +172,137 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
+  List<Map<String, dynamic>> get _visibleInvoices {
+    final query = _query.trim().toLowerCase();
+    return _invoices.where((invoice) {
+      if (query.isNotEmpty) {
+        final haystack = [
+          invoice['customer_name'],
+          invoice['invoice_number'],
+          invoice['description'],
+          invoice['external_invoice_number'],
+          invoice['external_pdf_name'],
+        ].map((value) => (value ?? '').toString().toLowerCase()).join(' ');
+        if (!haystack.contains(query)) return false;
+      }
+      final status = (invoice['status'] ?? '').toString();
+      if (_statusFilter != 'all' && status != _statusFilter) return false;
+      if (_pdfFilter == 'yes' && !_hasPdf(invoice)) return false;
+      if (_pdfFilter == 'no' && _hasPdf(invoice)) return false;
+      return true;
+    }).toList(growable: false);
+  }
+
   Widget _invoiceList(NumberFormat money) {
     if (_invoices.isEmpty) {
       return const Text('Bu görünümde Yazılım faturası yok.');
     }
+    final invoices = _visibleInvoices;
     final wide = MediaQuery.sizeOf(context).width >= 980;
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
         children: [
+          _invoiceFilters(invoices.length),
           if (wide) const _YazilimListHeader(),
           Expanded(
-            child: ListView.builder(
-              itemCount: _invoices.length,
-              itemBuilder: (context, index) {
-                return _YazilimInvoiceRow(
-                  invoice: _invoices[index],
-                  index: index,
-                  wide: wide,
-                  money: money,
-                  hasPdf: _hasPdf(_invoices[index]),
-                  onEdit: () => _openEditInvoice('${_invoices[index]['id']}'),
-                  onCopy: () => _copyInvoice('${_invoices[index]['id']}'),
-                  onPdf: () => _uploadPdf(_invoices[index]),
-                  onLink: () => _createLink('${_invoices[index]['id']}'),
-                  onMail: () => _sendMail('${_invoices[index]['id']}'),
-                );
-              },
+            child: invoices.isEmpty
+                ? const Center(child: Text('Filtreye uyan fatura yok.'))
+                : ListView.builder(
+                    itemCount: invoices.length,
+                    itemBuilder: (context, index) {
+                      final invoice = invoices[index];
+                      return _YazilimInvoiceRow(
+                        invoice: invoice,
+                        index: index,
+                        wide: wide,
+                        money: money,
+                        hasPdf: _hasPdf(invoice),
+                        onEdit: () => _openEditInvoice('${invoice['id']}'),
+                        onCopy: () => _copyInvoice('${invoice['id']}'),
+                        onPdf: () => _uploadPdf(invoice),
+                        onLink: () => _createLink('${invoice['id']}'),
+                        onMail: () => _sendMail('${invoice['id']}'),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _invoiceFilters(int visibleCount) {
+    Widget chip(String label, bool selected, VoidCallback onTap) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ChoiceChip(
+          visualDensity: VisualDensity.compact,
+          label: Text(label),
+          selected: selected,
+          onSelected: (_) => onTap(),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Text(
+                '$visibleCount fatura',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: 12,
+                ),
+              ),
+              const Gap(8),
+              Expanded(
+                child: TextField(
+                  controller: _queryController,
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(AppPhosphorIcons.magnifyingGlass),
+                    hintText: 'Cari, fatura no veya açıklama',
+                    isDense: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Gap(6),
+          SizedBox(
+            height: 34,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                chip('Tümü', _statusFilter == 'all', () {
+                  setState(() => _statusFilter = 'all');
+                }),
+                chip('Açık', _statusFilter == 'open', () {
+                  setState(() => _statusFilter = 'open');
+                }),
+                chip('Kısmi', _statusFilter == 'partial', () {
+                  setState(() => _statusFilter = 'partial');
+                }),
+                chip('Taslak', _statusFilter == 'draft', () {
+                  setState(() => _statusFilter = 'draft');
+                }),
+                chip('Tahsil', _statusFilter == 'paid', () {
+                  setState(() => _statusFilter = 'paid');
+                }),
+                const Gap(8),
+                chip('E-fatura tümü', _pdfFilter == 'all', () {
+                  setState(() => _pdfFilter = 'all');
+                }),
+                chip('E-faturası var', _pdfFilter == 'yes', () {
+                  setState(() => _pdfFilter = 'yes');
+                }),
+                chip('E-faturası yok', _pdfFilter == 'no', () {
+                  setState(() => _pdfFilter = 'no');
+                }),
+              ],
             ),
           ),
         ],
