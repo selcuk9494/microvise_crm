@@ -158,7 +158,7 @@ function parseYazilimLineItems(rawItems, pricesIncludeVat) {
     discountTotal += lineDiscount;
     taxTotal += lineTax;
     rows.push({
-      product_id: item.product_id ?? item.productId ?? null,
+      product_id: uuidOrNull(item.product_id ?? item.productId),
       description,
       notes: String(item.notes || '').trim() || null,
       quantity,
@@ -179,16 +179,35 @@ function parseYazilimLineItems(rawItems, pricesIncludeVat) {
   return { rows, subtotal, discountTotal, taxTotal, grandTotal };
 }
 
+function uuidOrNull(value) {
+  const text = String(value || '').trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
+    ? text
+    : null;
+}
+
 async function loadCustomerContact(customerId) {
-  if (!customerId) return null;
+  const id = uuidOrNull(customerId);
+  if (!id) return null;
   const result = await query(
     `
-      select id, name, email, phone
-      from public.customers
-      where id = $1 and is_active = true
+      select
+        c.id,
+        c.name,
+        coalesce(to_jsonb(c)->>'email', to_jsonb(c)->>'email_2') as email,
+        coalesce(
+          nullif(to_jsonb(c)->>'phone_1', ''),
+          nullif(to_jsonb(c)->>'phone1', ''),
+          nullif(to_jsonb(c)->>'phone_2', ''),
+          nullif(to_jsonb(c)->>'phone2', ''),
+          nullif(to_jsonb(c)->>'gsm', '')
+        ) as phone
+      from public.customers c
+      where c.id = $1::uuid
+        and coalesce(c.is_active, true) = true
       limit 1
     `,
-    [customerId],
+    [id],
   );
   return result.rows[0] || null;
 }
