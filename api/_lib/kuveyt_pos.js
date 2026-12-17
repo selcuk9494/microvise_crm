@@ -16,9 +16,9 @@ function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
-// Paneldeki v0003007 bankada tamsayı 3007'dir. Baştaki sıfır hash'i de bozar.
+// V0003007 kaydı bankaya 0003007 gider. Harf XML'de tamsayı hatası açar; baştaki sıfırlar durur.
 function bankInteger(value) {
-  return digitsOnly(value).replace(/^0+/, '');
+  return digitsOnly(value);
 }
 
 function sha1Base64(value) {
