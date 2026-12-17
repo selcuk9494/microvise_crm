@@ -770,9 +770,6 @@ async function handleCrm(req, res) {
     if (!customer) return badRequest(req, res, 'Cari bulunamadı.');
     const email = String(customer.email || '').trim();
     const phone = String(customer.phone || '').trim();
-    if (status !== 'draft' && !email) {
-      return badRequest(req, res, '3D Secure için caride e-posta gerekli.');
-    }
     if (invoiceId) {
       const current = await loadYazilimInvoice(invoiceId, false);
       if (!current) return badRequest(req, res, 'Fatura bulunamadı.');
