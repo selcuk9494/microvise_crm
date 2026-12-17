@@ -319,6 +319,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return rows;
   }
 
+  int _pageCount(int total, int pageSize) {
+    if (total <= 0 || pageSize <= 0) return 1;
+    return (total + pageSize - 1) ~/ pageSize;
+  }
+
   DateTime? _invoiceDate(Map<String, dynamic> invoice) {
     final raw = invoice['invoice_date'] ?? invoice['created_at'];
     return DateTime.tryParse('${raw ?? ''}')?.toLocal();
@@ -326,9 +331,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
 
   Widget _invoiceList(NumberFormat money) {
     final invoices = _visibleInvoices;
-    final pageCount = invoices.isEmpty
-        ? 1
-        : ((invoices.length + _invoicePageSize - 1) / _invoicePageSize).ceil();
+    final pageCount = _pageCount(invoices.length, _invoicePageSize);
     final page = _invoicePage.clamp(1, pageCount);
     final start = (page - 1) * _invoicePageSize;
     final slice = invoices.skip(start).take(_invoicePageSize).toList();
@@ -696,9 +699,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   Widget _paymentList(NumberFormat money) {
     final canAct = widget.section == 'sanal_pos';
     final payments = _visiblePayments;
-    final pageCount = payments.isEmpty
-        ? 1
-        : ((payments.length + _paymentPageSize - 1) / _paymentPageSize).ceil();
+    final pageCount = _pageCount(payments.length, _paymentPageSize);
     final page = _paymentPage.clamp(1, pageCount);
     final start = (page - 1) * _paymentPageSize;
     final slice = payments.skip(start).take(_paymentPageSize).toList();
@@ -1018,11 +1019,16 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final base = columns.fold<double>(0, (sum, column) => sum + column.width);
-                final extra = (constraints.maxWidth - base).clamp(0, 4000).toDouble();
+                final available = constraints.maxWidth;
+                final scale = base > available && available > 0 ? available / base : 1.0;
+                final extra = scale < 1
+                    ? 0.0
+                    : (available - base).clamp(0, 4000).toDouble();
                 final flexSum = columns.fold<int>(0, (sum, column) => sum + column.flex);
                 final widths = [
                   for (final column in columns)
-                    column.width + (flexSum == 0 ? 0 : extra * column.flex / flexSum),
+                    column.width * scale +
+                        (flexSum == 0 ? 0 : extra * column.flex / flexSum),
                 ];
                 final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
                 Widget line(List<Widget> cells, {required bool header}) {

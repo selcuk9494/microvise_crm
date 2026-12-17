@@ -184,27 +184,61 @@ String _desktopNavLabel(_NavItem item) {
 class _CorporateNav {
   static const width = 248.0;
 
+  /// Yazılım şirketi MicPOS menüsü gibi koyu lacivert ray kullanır.
+  static bool navy = false;
+
   static bool get _dark => AppTheme.isDark;
 
-  static Color get background =>
-      _dark ? const Color(0xFF07111F) : AppTheme.surface;
-  static Color get selected =>
-      _dark ? const Color(0xFF163056) : const Color(0xFFE8EEFF);
-  static Color get hover =>
-      _dark ? const Color(0xFF10243F) : AppTheme.surfaceSoft;
-  static Color get field =>
-      _dark ? const Color(0xFF0C1A2E) : AppTheme.surfaceMuted;
-  static Color get line => _dark ? const Color(0xFF243656) : AppTheme.border;
-  static Color get muted =>
-      _dark ? const Color(0xFF8AA0B8) : AppTheme.textMuted;
-  static Color get faint =>
-      _dark ? const Color(0xFF6B8199) : const Color(0xFF98A2B3);
-  static Color get text => _dark ? const Color(0xFFE8EEF6) : AppTheme.text;
-  static Color get accent => _dark ? const Color(0xFF3B82F6) : AppTheme.primary;
+  static Color get background => navy
+      ? const Color(0xFF0F1B2D)
+      : _dark
+      ? const Color(0xFF07111F)
+      : AppTheme.surface;
+  static Color get selected => navy
+      ? const Color(0xFF1D4ED8)
+      : _dark
+      ? const Color(0xFF163056)
+      : const Color(0xFFE8EEFF);
+  static Color get hover => navy
+      ? const Color(0xFF1A2B42)
+      : _dark
+      ? const Color(0xFF10243F)
+      : AppTheme.surfaceSoft;
+  static Color get field => navy
+      ? const Color(0xFF15233A)
+      : _dark
+      ? const Color(0xFF0C1A2E)
+      : AppTheme.surfaceMuted;
+  static Color get line => navy
+      ? const Color(0xFF243447)
+      : _dark
+      ? const Color(0xFF243656)
+      : AppTheme.border;
+  static Color get muted => navy
+      ? const Color(0xFFD6E0EC)
+      : _dark
+      ? const Color(0xFF8AA0B8)
+      : AppTheme.textMuted;
+  static Color get faint => navy
+      ? const Color(0xFF8B9BB0)
+      : _dark
+      ? const Color(0xFF6B8199)
+      : const Color(0xFF98A2B3);
+  static Color get text => navy
+      ? const Color(0xFFF8FAFC)
+      : _dark
+      ? const Color(0xFFE8EEF6)
+      : AppTheme.text;
+  static Color get accent => navy
+      ? const Color(0xFF93C5FD)
+      : _dark
+      ? const Color(0xFF3B82F6)
+      : AppTheme.primary;
 
   /// Aktif satırın yazı/ikon rengi — koyu ray üzerinde beyaz, açık menüde
   /// okunur koyu mavi.
-  static Color get activeText => _dark ? Colors.white : AppTheme.primaryDeep;
+  static Color get activeText =>
+      navy || _dark ? Colors.white : AppTheme.primaryDeep;
 }
 
 class _CorporateNavEntry {
@@ -354,6 +388,8 @@ class _DesktopCorporateSidebarState
     final isBankUser = profile?.isBankLike ?? false;
     final company = ref.watch(activeCompanyProvider);
     final yazilim = !isBankUser && company == AppCompany.yazilim;
+    _CorporateNav.navy = yazilim;
+    _CorporateNav.navy = yazilim;
     final items = _visibleNavItems(
       allowedPages: allowedPages,
       isBankUser: isBankUser,
@@ -521,7 +557,7 @@ class _DesktopCorporateSidebarState
           searching: searching,
           pinned: pinned,
         ),
-        const Gap(2),
+        Gap(_CorporateNav.navy ? 6 : 2),
       ],
       const Gap(10),
     ];
@@ -636,7 +672,7 @@ class _CorporateBrandHeader extends StatelessWidget {
             children: [
               // Logo parlaklık filtresi yalnızca koyu ray için; açık menüde
               // logo olduğu gibi gösterilir.
-              AppTheme.isDark
+              AppTheme.isDark || _CorporateNav.navy
                   ? ColorFiltered(
                       colorFilter: _logoLift,
                       child: _brandLogoImage(height: 28),
@@ -790,10 +826,14 @@ class _CorporateNavRow extends StatelessWidget {
           hoverColor: _CorporateNav.hover,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            constraints: const BoxConstraints(minHeight: 34),
-            padding: EdgeInsets.fromLTRB(indent ? 22 : 8, 6, 4, 6),
+            constraints: BoxConstraints(minHeight: _CorporateNav.navy ? 42 : 34),
+            padding: EdgeInsets.fromLTRB(indent ? 22 : 10, 8, 8, 8),
             decoration: BoxDecoration(
-              color: active ? _CorporateNav.selected : Colors.transparent,
+              color: active
+                  ? _CorporateNav.selected
+                  : hovered
+                  ? _CorporateNav.hover
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Row(
@@ -811,7 +851,11 @@ class _CorporateNavRow extends StatelessWidget {
                 else
                   Padding(
                     padding: const EdgeInsets.only(right: 10),
-                    child: AppPhosphorIcon(icon, size: 16, color: color),
+                    child: AppPhosphorIcon(
+                      icon,
+                      size: _CorporateNav.navy ? 18 : 16,
+                      color: color,
+                    ),
                   ),
                 Expanded(
                   child: Text(
@@ -820,8 +864,8 @@ class _CorporateNavRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: color,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                      fontSize: indent ? 13 : 13.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                      fontSize: _CorporateNav.navy ? 14 : (indent ? 13 : 13.5),
                     ),
                   ),
                 ),
@@ -1006,6 +1050,7 @@ class _MobileShell extends ConsumerWidget {
         ref.watch(currentUserProfileProvider).value?.isBankLike ?? false;
     final company = ref.watch(activeCompanyProvider);
     final yazilim = !isBankUser && company == AppCompany.yazilim;
+    _CorporateNav.navy = yazilim;
     final allowedItems = _visibleNavItems(
       allowedPages: allowedPages,
       isBankUser: isBankUser,
