@@ -16,6 +16,11 @@ function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
+// Paneldeki v0003007 bankada tamsayı 3007'dir. Baştaki sıfır hash'i de bozar.
+function bankInteger(value) {
+  return digitsOnly(value).replace(/^0+/, '');
+}
+
 function sha1Base64(value) {
   return crypto.createHash('sha1').update(String(value), 'utf8').digest('base64');
 }
@@ -91,8 +96,8 @@ async function loadKuveytConfig(queryFn) {
       String(row.mode || '').trim().toLowerCase() === 'live' ? 'live' : 'test';
     const merged = {
       mode,
-      customerId: digitsOnly(row.kuveyt_customer_id) || digitsOnly(envFallback.customerId),
-      merchantId: digitsOnly(row.merchant_id) || digitsOnly(envFallback.merchantId),
+      customerId: bankInteger(row.kuveyt_customer_id) || bankInteger(envFallback.customerId),
+      merchantId: bankInteger(row.merchant_id) || bankInteger(envFallback.merchantId),
       userName: String(row.user_name || envFallback.userName).trim(),
       password: row.password != null && String(row.password).length > 0
         ? String(row.password)
@@ -177,8 +182,8 @@ function buildPayXml({
   holder,
   clientIp,
 }) {
-  const merchantId = digitsOnly(config.merchantId);
-  const customerId = digitsOnly(config.customerId);
+  const merchantId = bankInteger(config.merchantId);
+  const customerId = bankInteger(config.customerId);
   const amount = String(Math.round(Number(amountMinor) || 0));
   const hash = payHash({
     merchantId,
@@ -235,8 +240,8 @@ function buildPayXml({
 }
 
 function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md }) {
-  const merchantId = digitsOnly(config.merchantId);
-  const customerId = digitsOnly(config.customerId);
+  const merchantId = bankInteger(config.merchantId);
+  const customerId = bankInteger(config.customerId);
   const amount = String(Math.round(Number(amountMinor) || 0));
   const hash = provisionHash({
     merchantId,
