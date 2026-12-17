@@ -338,14 +338,26 @@ function htmlPage(title, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <style>
-    body{margin:0;font-family:Arial,sans-serif;background:#f4f7fb;color:#0f172a}
-    main{max-width:460px;margin:32px auto;background:#fff;border:1px solid #dbe4f0;border-radius:16px;padding:22px}
-    h1{font-size:20px;margin:0 0 6px}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:"Segoe UI",system-ui,sans-serif;background:#eef3f9;color:#0f172a}
+    main{max-width:420px;margin:28px auto;background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:22px 22px 18px;box-shadow:0 16px 40px rgba(15,23,42,.06)}
+    h1{font-size:22px;margin:0;letter-spacing:-.02em}
     p{color:#475569;line-height:1.45}
-    label{display:block;font-size:13px;font-weight:700;margin:12px 0 4px}
-    input{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:10px}
-    button{margin-top:16px;width:100%;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font-weight:700;padding:12px}
-    .muted{font-size:12px;color:#64748b}
+    .brand{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#1d4ed8;margin-bottom:8px}
+    .summary{display:flex;justify-content:space-between;gap:12px;align-items:flex-end;margin:14px 0 8px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px}
+    .kicker{font-size:12px;color:#64748b}
+    .who{font-size:14px;font-weight:600;margin-top:2px}
+    .amount{font-size:20px;font-weight:700;letter-spacing:-.03em;white-space:nowrap}
+    .desc{margin:0 0 8px;font-size:13px}
+    label{display:block;font-size:12px;font-weight:600;margin:0 0 6px;color:#334155}
+    .field{margin-top:12px}
+    input{width:100%;border:1px solid #d6dee8;border-radius:12px;padding:12px 12px;font-size:16px;background:#fff;color:#0f172a}
+    input:focus{outline:2px solid #bfdbfe;border-color:#2563eb}
+    .split{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+    button{margin-top:16px;width:100%;border:0;border-radius:12px;background:#1d4ed8;color:#fff;font-weight:700;font-size:15px;padding:13px;cursor:pointer}
+    button:hover{background:#1e40af}
+    .error{margin:12px 0 0;padding:10px 12px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:13px}
+    .muted{font-size:12px;color:#64748b;margin:12px 0 0}
   </style>
 </head>
 <body><main>${body}</main></body>
@@ -408,23 +420,41 @@ function paymentForm(payment, error, posMode = 'test') {
       : '';
   return htmlPage(
     'Microvise Yazılım ödeme',
-    `<h1>Microvise Yazılım</h1>
-     <p>${escapeHtml(payment.invoice_number)} · ${escapeHtml(payment.customer_name)}</p>
-     <p><strong>${escapeHtml(moneyLabel(payment.amount_minor / 100, payment.currency))}</strong></p>
-     ${payment.description ? `<p>${escapeHtml(payment.description)}</p>` : ''}
-     ${error ? `<p>${escapeHtml(error)}</p>` : ''}
+    `<div class="brand">Microvise Yazılım</div>
+     <h1>Kart ile öde</h1>
+     <div class="summary">
+       <div>
+         <div class="kicker">${escapeHtml(payment.invoice_number)}</div>
+         <div class="who">${escapeHtml(payment.customer_name)}</div>
+       </div>
+       <div class="amount">${escapeHtml(moneyLabel(payment.amount_minor / 100, payment.currency))}</div>
+     </div>
+     ${payment.description ? `<p class="desc">${escapeHtml(payment.description)}</p>` : ''}
+     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
      ${testNote}
      <form method="post">
-       <label>Kart üzerindeki isim</label>
-       <input name="cardName" autocomplete="cc-name" required>
-       <label>Kart numarası</label>
-       <input name="cardNumber" inputmode="numeric" autocomplete="cc-number" required>
-       <label>Ay</label>
-       <input name="cardMonth" inputmode="numeric" maxlength="2" placeholder="06" required>
-       <label>Yıl</label>
-       <input name="cardYear" inputmode="numeric" maxlength="2" placeholder="28" required>
-       <label>CVV</label>
-       <input name="cardCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc" required>
+       <div class="field">
+         <label>Kart üzerindeki isim</label>
+         <input name="cardName" autocomplete="cc-name" placeholder="Ad Soyad" required>
+       </div>
+       <div class="field">
+         <label>Kart numarası</label>
+         <input name="cardNumber" inputmode="numeric" autocomplete="cc-number" placeholder="•••• •••• •••• ••••" required>
+       </div>
+       <div class="split">
+         <div class="field">
+           <label>Ay</label>
+           <input name="cardMonth" inputmode="numeric" maxlength="2" placeholder="06" autocomplete="cc-exp-month" required>
+         </div>
+         <div class="field">
+           <label>Yıl</label>
+           <input name="cardYear" inputmode="numeric" maxlength="2" placeholder="28" autocomplete="cc-exp-year" required>
+         </div>
+         <div class="field">
+           <label>CVV</label>
+           <input name="cardCvv" inputmode="numeric" maxlength="4" autocomplete="cc-csc" placeholder="•••" required>
+         </div>
+       </div>
        <button type="submit">3D Secure ile öde</button>
      </form>
      <p class="muted">Kart bilgisi Kuveyt Türk’e gider, burada saklanmaz.</p>`,
