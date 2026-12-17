@@ -41,6 +41,7 @@ const ensured = {
   invoices_billing_source: false,
   invoices_customer_sent: false,
   invoices_list_note: false,
+  invoices_open_list_hidden: false,
   hat_lisans_billing_settings: false,
   hat_lisans_prior_collections: false,
   akinsoft_invoice_sync: false,
@@ -2259,6 +2260,25 @@ async function ensureInvoicesListNoteColumn() {
   return true;
 }
 
+async function ensureInvoicesOpenListHiddenColumn() {
+  if (ensured.invoices_open_list_hidden) return true;
+  if (!(await tableExists('invoices'))) {
+    ensured.invoices_open_list_hidden = true;
+    return true;
+  }
+  await query(`
+    alter table public.invoices
+      add column if not exists open_list_hidden boolean not null default false
+  `);
+  await query(`
+    create index if not exists idx_invoices_open_list_hidden
+      on public.invoices (open_list_hidden)
+      where open_list_hidden = true
+  `);
+  ensured.invoices_open_list_hidden = true;
+  return true;
+}
+
 async function ensureHatLisansBillingSettingsTable() {
   if (ensured.hat_lisans_billing_settings) return true;
   await query(`
@@ -2752,6 +2772,7 @@ module.exports = {
   ensureInvoicesBillingSourceColumn,
   ensureInvoicesCustomerSentColumn,
   ensureInvoicesListNoteColumn,
+  ensureInvoicesOpenListHiddenColumn,
   ensureHatLisansBillingSettingsTable,
   ensureHatLisansPriorCollectionsTable,
   ensureAkinsoftInvoiceSyncColumns,

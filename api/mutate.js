@@ -41,6 +41,7 @@ const {
   ensureInvoicePricesIncludeVatColumn,
   ensureInvoicesCustomerSentColumn,
   ensureInvoicesListNoteColumn,
+  ensureInvoicesOpenListHiddenColumn,
   ensureCustomerListNoteColumn,
   ensureCustomerListSortColumn,
   ensureMaliyeInvoiceContentLock,
@@ -4214,6 +4215,7 @@ module.exports = async (req, res) => {
       await ensureIssuedSourceInvoiceColumns();
       await ensureInvoicesCustomerSentColumn();
       await ensureInvoicesListNoteColumn();
+      await ensureInvoicesOpenListHiddenColumn();
       await ensureMaliyeInvoiceContentLock();
       columnsCache.delete('invoices');
       columnsMetaCache.delete('invoices');

@@ -104,6 +104,9 @@ class Invoice {
   /// Liste ekranı hatırlatıcısı — cari ve resmi `notes` alanından bağımsız.
   final String? listNote;
   final String? listNoteColor;
+
+  /// Açık fatura listesinden gizlenmiş. Tahsilat ve fatura kaydını değiştirmez.
+  final bool openListHidden;
   final String? customerListNote;
   final String? customerListNoteColor;
   final int customerListSort;
@@ -159,6 +162,7 @@ class Invoice {
     this.billingSource,
     this.listNote,
     this.listNoteColor,
+    this.openListHidden = false,
     this.customerListNote,
     this.customerListNoteColor,
     this.customerListSort = 0,
@@ -501,6 +505,9 @@ class Invoice {
         final raw = json['list_note_color']?.toString().trim();
         return (raw == null || raw.isEmpty) ? null : raw;
       }(),
+      openListHidden:
+          json['open_list_hidden'] == true ||
+          json['open_list_hidden']?.toString() == 'true',
       eInvoiceStatus: json['e_invoice_status']?.toString() ?? 'not_sent',
       eInvoiceNumber: json['e_invoice_number'] == null
           ? null

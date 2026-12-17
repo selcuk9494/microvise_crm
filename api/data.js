@@ -49,6 +49,7 @@ const {
   ensureInvoicesBillingSourceColumn,
   ensureInvoicesCustomerSentColumn,
   ensureInvoicesListNoteColumn,
+  ensureInvoicesOpenListHiddenColumn,
   ensureHatLisansPriorCollectionsTable,
   ensureMaliyeInvoiceContentLock,
 } = require('./_lib/schema');
@@ -1867,6 +1868,7 @@ module.exports = async (req, res) => {
         await ensureInvoicesBillingSourceColumn();
         await ensureInvoicesCustomerSentColumn();
         await ensureInvoicesListNoteColumn();
+        await ensureInvoicesOpenListHiddenColumn();
         await ensureMaliyeInvoiceContentLock();
         await ensureCustomerListNoteColumn();
         await ensureCustomerListSortColumn();
@@ -2189,6 +2191,7 @@ module.exports = async (req, res) => {
         if (!requireAnyPage(req, user, ['faturalama', 'e_fatura'], res)) return;
         await ensureInvoicesCustomerSentColumn();
         await ensureInvoicesListNoteColumn();
+        await ensureInvoicesOpenListHiddenColumn();
         const id = String(req.query.invoiceId || '').trim();
         if (!id) return badRequest(req, res, 'invoiceId zorunludur.');
         const result = await query(

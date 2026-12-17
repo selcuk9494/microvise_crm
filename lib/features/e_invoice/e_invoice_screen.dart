@@ -2052,6 +2052,10 @@ class _OpenCustomerGroup {
   }
 }
 
+/// Açık fatura listesinde gizle etiketi görünümü.
+/// [excluded] varsayılan: gizlenenler listede yok.
+enum _OpenHiddenView { excluded, only, all }
+
 class _InvoicesTab extends ConsumerStatefulWidget {
   const _InvoicesTab({
     super.key,
@@ -2087,6 +2091,7 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
   bool _syncingIncoming = false;
   String _customerQuery = '';
   String? _labelFilter;
+  _OpenHiddenView _openHiddenView = _OpenHiddenView.excluded;
   final Set<String> _expandedCustomerIds = {};
   final List<String> _openCustomerOrderIds = [];
   bool _openCustomerOrderManual = false;
@@ -2475,6 +2480,101 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
     }
   }
 
+  bool _isOpenDebt(Invoice invoice) {
+    return invoice.isActive &&
+        invoice.isOpen &&
+        invoice.remainingAmount > 0.009;
+  }
+
+  bool _matchesOpenHiddenView(Invoice invoice) {
+    switch (_openHiddenView) {
+      case _OpenHiddenView.excluded:
+        return !invoice.openListHidden;
+      case _OpenHiddenView.only:
+        return invoice.openListHidden;
+      case _OpenHiddenView.all:
+        return true;
+    }
+  }
+
+  Future<void> _setOpenListHidden(
+    List<Invoice> invoices, {
+    required bool hidden,
+  }) async {
+    final targets = invoices
+        .where((invoice) => invoice.openListHidden != hidden)
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    final apiClient = ref.read(apiClientProvider);
+    if (apiClient == null) return;
+    setState(() => _bulkProcessing = true);
+    try {
+      await apiClient.postJson(
+        '/mutate',
+        body: {
+          'op': 'updateWhere',
+          'table': 'invoices',
+          'filters': [
+            {
+              'col': 'id',
+              'op': 'in',
+              'value': targets.map((invoice) => invoice.id).toList(),
+            },
+          ],
+          'values': {'open_list_hidden': hidden},
+        },
+      );
+      ref.invalidate(invoicesProvider);
+      if (!mounted) return;
+      setState(() {
+        _selectedInvoiceIds.removeAll(targets.map((invoice) => invoice.id));
+      });
+      final count = targets.length;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            hidden
+                ? '$count fatura gizlendi. Varsayılan listede görünmez; '
+                    'Sadece gizli filtresinden geri alınır.'
+                : '$count fatura tekrar açık listeye alındı.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gizle etiketi kaydedilemedi: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _bulkProcessing = false);
+    }
+  }
+
+  List<Widget> _openHiddenFilterChips(int hiddenCount) {
+    Widget chip(String label, _OpenHiddenView view) {
+      return ChoiceChip(
+        visualDensity: VisualDensity.compact,
+        label: Text(label),
+        selected: _openHiddenView == view,
+        onSelected: (_) => setState(() {
+          _openHiddenView = view;
+          _selectedInvoiceIds.clear();
+        }),
+      );
+    }
+
+    return [
+      chip('Gizliler gizli', _OpenHiddenView.excluded),
+      const Gap(6),
+      chip(
+        hiddenCount == 0 ? 'Sadece gizli' : 'Sadece gizli ($hiddenCount)',
+        _OpenHiddenView.only,
+      ),
+      const Gap(6),
+      chip('Gizliler dahil', _OpenHiddenView.all),
+    ];
+  }
+
   List<_OpenCustomerGroup> _orderedOpenGroups(
     List<_OpenCustomerGroup> groups,
   ) {
@@ -2625,6 +2725,12 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
                   }
                 });
               },
+        onToggleOpenHidden: _bulkProcessing
+            ? null
+            : () => _setOpenListHidden(
+                [invoice],
+                hidden: !invoice.openListHidden,
+              ),
       ),
     );
   }
@@ -2638,7 +2744,22 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
     final selectedCount = ids.where(_selectedInvoiceIds.contains).length;
     final allSelected = ids.isNotEmpty && selectedCount == ids.length;
     final expanded = _expandedCustomerIds.contains(group.customerId);
+    final allHidden =
+        group.invoices.isNotEmpty &&
+        group.invoices.every((invoice) => invoice.openListHidden);
     final actions = <Widget>[
+      _InvoiceIconAction(
+        tooltip: allHidden
+            ? 'Gizle etiketini kaldır'
+            : 'Açık listeden gizle',
+        icon: allHidden
+            ? Icons.visibility_outlined
+            : Icons.visibility_off_outlined,
+        tone: _InvoiceActionTone.warning,
+        onPressed: _bulkProcessing
+            ? null
+            : () => _setOpenListHidden(group.invoices, hidden: !allHidden),
+      ),
       _InvoiceIconAction(
         tooltip: 'Ödeme linki oluştur',
         icon: AppPhosphorIcons.link,
@@ -2718,6 +2839,14 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
         ),
         const Gap(6),
         ..._openGroupTagChips(group, compact: compact),
+        if (group.invoices.any((invoice) => invoice.openListHidden)) ...[
+          const Gap(6),
+          const AppBadge(
+            dense: true,
+            label: 'Gizli',
+            tone: AppBadgeTone.neutral,
+          ),
+        ],
       ],
     );
 
@@ -2963,7 +3092,13 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
     required Map<String, dynamic> eInvoiceSettings,
     required AsyncValue<List<Customer>> customersAsync,
   }) {
-    final allGroups = _orderedOpenGroups(_groupOpenCustomers(items));
+    final hiddenCount = items.where((invoice) {
+      return _isOpenDebt(invoice) && invoice.openListHidden;
+    }).length;
+    final visibleItems = items.where((invoice) {
+      return !_isOpenDebt(invoice) || _matchesOpenHiddenView(invoice);
+    }).toList(growable: false);
+    final allGroups = _orderedOpenGroups(_groupOpenCustomers(visibleItems));
     final uniqueLabels = <String, String>{
       for (final preset in _kKnownInvoiceTags) preset.note: preset.color,
     };
@@ -3017,6 +3152,12 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
     final visibleInvoices = [
       for (final group in groups) ...group.invoices,
     ];
+    final selectedHiddenTargets = visibleInvoices
+        .where((invoice) => _selectedInvoiceIds.contains(invoice.id))
+        .toList(growable: false);
+    final bulkUnhideHidden =
+        selectedHiddenTargets.isNotEmpty &&
+        selectedHiddenTargets.every((invoice) => invoice.openListHidden);
     final selectedReversibleCount = visibleInvoices
         .where(
           (invoice) =>
@@ -3127,13 +3268,15 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
                 ),
               ],
             ),
-            if (labelNames.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 34,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 34,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  ..._openHiddenFilterChips(hiddenCount),
+                  if (labelNames.isNotEmpty) ...[
+                    const Gap(10),
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,
                       label: const Text('Tümü'),
@@ -3168,9 +3311,9 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
                       ),
                     ],
                   ],
-                ),
+                ],
               ),
-            ],
+            ),
             const SizedBox(height: 4),
             Align(
               alignment: Alignment.centerRight,
@@ -3188,6 +3331,24 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
                         : () => _collectSelected(visibleInvoices),
                     icon: const Icon(AppPhosphorIcons.coins, size: 14),
                     label: const Text('Tahsilat'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed:
+                        _selectedInvoiceIds.isEmpty ||
+                            _bulkDeleting ||
+                            _bulkProcessing
+                        ? null
+                        : () => _setOpenListHidden(
+                            selectedHiddenTargets,
+                            hidden: !bulkUnhideHidden,
+                          ),
+                    icon: Icon(
+                      bulkUnhideHidden
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 14,
+                    ),
+                    label: Text(bulkUnhideHidden ? 'Göster' : 'Gizle'),
                   ),
                   OutlinedButton.icon(
                     onPressed:
@@ -3282,6 +3443,10 @@ class _InvoicesTabState extends ConsumerState<_InvoicesTab> {
           child: Text(
             _customerQuery.trim().isNotEmpty || _labelFilter != null
                 ? 'Aramaya uyan borçlu cari bulunamadı.'
+                : _openHiddenView == _OpenHiddenView.only
+                ? 'Gizlenmiş açık fatura yok.'
+                : _openHiddenView == _OpenHiddenView.excluded && hiddenCount > 0
+                ? 'Görünen açık fatura yok. $hiddenCount fatura gizli.'
                 : 'Açık bakiyesi olan satış faturası yok.',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: AppTheme.textMuted,
@@ -7734,6 +7899,7 @@ class _EInvoiceRow extends ConsumerStatefulWidget {
     this.onCollect,
     this.onReverseCollect,
     this.onCorrectCollect,
+    this.onToggleOpenHidden,
     this.index = 0,
     this.forceCompact = false,
   });
@@ -7744,6 +7910,7 @@ class _EInvoiceRow extends ConsumerStatefulWidget {
   final VoidCallback? onCollect;
   final VoidCallback? onReverseCollect;
   final VoidCallback? onCorrectCollect;
+  final VoidCallback? onToggleOpenHidden;
   final int index;
   final bool forceCompact;
 
@@ -7753,6 +7920,18 @@ class _EInvoiceRow extends ConsumerStatefulWidget {
 
 class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
   bool _busy = false;
+
+  Widget? _openHiddenAction() {
+    final toggle = widget.onToggleOpenHidden;
+    if (toggle == null) return null;
+    final hidden = widget.invoice.openListHidden;
+    return _InvoiceIconAction(
+      tooltip: hidden ? 'Gizle etiketini kaldır' : 'Açık listeden gizle',
+      icon: hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+      tone: _InvoiceActionTone.warning,
+      onPressed: _busy ? null : toggle,
+    );
+  }
 
   List<Widget> _buildInvoiceActions({
     required String sendTooltip,
@@ -7892,6 +8071,7 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
           tone: _InvoiceActionTone.purple,
           onPressed: _busy ? null : _edit,
         ),
+        ?_openHiddenAction(),
         PopupMenuButton<String>(
           tooltip: 'Diğer işlemler',
           enabled: !_busy,
@@ -7929,6 +8109,8 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
                 widget.onCollect?.call();
               case 'list_note':
                 _editListNote();
+              case 'open_hidden':
+                widget.onToggleOpenHidden?.call();
               case 'delete':
                 _delete();
             }
@@ -7938,6 +8120,15 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
               value: 'list_note',
               child: Text('Hatırlatıcı not'),
             ),
+            if (widget.onToggleOpenHidden != null)
+              PopupMenuItem(
+                value: 'open_hidden',
+                child: Text(
+                  invoice.openListHidden
+                      ? 'Gizle etiketini kaldır'
+                      : 'Gizle',
+                ),
+              ),
             if (widget.onCollect != null)
               PopupMenuItem(
                 value: 'collect',
@@ -8118,6 +8309,7 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
         tone: _InvoiceActionTone.purple,
         onPressed: _busy ? null : _edit,
       ),
+      ?_openHiddenAction(),
       PopupMenuButton<String>(
         tooltip: 'Diğer işlemler',
         enabled: !_busy,
@@ -8141,6 +8333,8 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
               widget.onCollect?.call();
             case 'list_note':
               _editListNote();
+            case 'open_hidden':
+              widget.onToggleOpenHidden?.call();
             case 'reverse_collect':
               widget.onReverseCollect?.call();
             case 'manual':
@@ -8164,6 +8358,13 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
             value: 'list_note',
             child: Text('Hatırlatıcı not'),
           ),
+          if (widget.onToggleOpenHidden != null)
+            PopupMenuItem(
+              value: 'open_hidden',
+              child: Text(
+                invoice.openListHidden ? 'Gizle etiketini kaldır' : 'Gizle',
+              ),
+            ),
           if (widget.onCollect != null)
             PopupMenuItem(
               value: 'collect',
@@ -8393,6 +8594,14 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
                                 colorKey: invoice.listNoteColor,
                                 onTap: _busy ? null : _editListNote,
                               ),
+                              if (invoice.openListHidden) ...[
+                                const Gap(6),
+                                const AppBadge(
+                                  dense: true,
+                                  label: 'Gizli',
+                                  tone: AppBadgeTone.neutral,
+                                ),
+                              ],
                             ],
                           ),
                           Tooltip(
@@ -8641,6 +8850,14 @@ class _EInvoiceRowState extends ConsumerState<_EInvoiceRow> {
                             compact: true,
                             onTap: _busy ? null : _editListNote,
                           ),
+                          if (invoice.openListHidden) ...[
+                            const Gap(6),
+                            const AppBadge(
+                              dense: true,
+                              label: 'Gizli',
+                              tone: AppBadgeTone.neutral,
+                            ),
+                          ],
                         ],
                       ),
                     ],

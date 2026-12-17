@@ -25,6 +25,7 @@ const PROTECTED_UPDATE_ALLOWLIST = new Set([
   'customer_sent_via',
   'list_note',
   'list_note_color',
+  'open_list_hidden',
   'is_active',
 ]);
 
