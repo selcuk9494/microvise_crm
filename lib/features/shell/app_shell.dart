@@ -10,6 +10,7 @@ import '../../core/auth/user_profile_provider.dart';
 import '../../core/supabase/supabase_providers.dart';
 import '../../core/ui/app_card.dart';
 import '../../core/ui/app_phosphor_icons.dart';
+import 'active_company.dart';
 import 'nav_favorites.dart';
 
 class _FormsNavExpandedNotifier extends Notifier<bool> {
@@ -223,6 +224,8 @@ class _CorporateNavSection {
 String _corporateSectionTitle(_NavItem item, {required bool isBankUser}) {
   if (isBankUser) return 'GENEL';
   switch (item.pageKey) {
+    case 'yazilim':
+      return 'YAZILIM';
     case 'panel':
     case 'musteriler':
       return 'GENEL';
@@ -250,7 +253,14 @@ List<_CorporateNavSection> _corporateNavSections({
   required Set<String> allowedPages,
   required bool isBankUser,
 }) {
-  const order = ['GENEL', 'OPERASYON', 'SATIŞ', 'FİNANS', 'YÖNETİM'];
+  const order = [
+    'YAZILIM',
+    'GENEL',
+    'OPERASYON',
+    'SATIŞ',
+    'FİNANS',
+    'YÖNETİM',
+  ];
   final buckets = {for (final title in order) title: <_CorporateNavEntry>[]};
   for (final item in items) {
     buckets[_corporateSectionTitle(item, isBankUser: isBankUser)]!.add(
@@ -342,9 +352,12 @@ class _DesktopCorporateSidebarState
     final allowedPages = ref.watch(currentUserPagePermissionsProvider);
     final profile = ref.watch(currentUserProfileProvider).value;
     final isBankUser = profile?.isBankLike ?? false;
+    final company = ref.watch(activeCompanyProvider);
+    final yazilim = !isBankUser && company == AppCompany.yazilim;
     final items = _visibleNavItems(
       allowedPages: allowedPages,
       isBankUser: isBankUser,
+      company: company,
     );
     final query = _query.toLowerCase().trim();
     final searching = query.isNotEmpty;
@@ -353,7 +366,9 @@ class _DesktopCorporateSidebarState
       allowedPages: allowedPages,
       isBankUser: isBankUser,
     );
-    final homePath = isBankUser ? '/banka-panel' : '/panel';
+    final homePath = isBankUser
+        ? '/banka-panel'
+        : (yazilim ? '/yazilim/fatura' : '/panel');
     final favoritePaths = ref.watch(navFavoritesProvider);
     final favorites = resolveNavFavorites(
       paths: favoritePaths,
@@ -363,12 +378,15 @@ class _DesktopCorporateSidebarState
       ),
     );
     final visibleFavorites = () {
+      if (yazilim) return const <NavFavoriteTarget>[];
       final filtered = searching
           ? favorites
                 .where((item) => _navQueryMatches(query, item.label))
                 .toList(growable: false)
           : favorites;
-      if (filtered.isNotEmpty || searching || isBankUser) return filtered;
+      if (filtered.isNotEmpty || searching || isBankUser || yazilim) {
+        return filtered;
+      }
       return resolveNavFavorites(
         paths: kDefaultNavFavoritePaths,
         catalog: _navFavoriteCatalog(
@@ -399,7 +417,13 @@ class _DesktopCorporateSidebarState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _CorporateBrandHeader(onTap: () => context.go(homePath)),
+                  _CorporateBrandHeader(
+                    onTap: () => context.go(homePath),
+                    subtitle: yazilim ? 'Yazılım' : 'ERP · CRM',
+                    tooltip: yazilim
+                        ? 'Microvise Yazılım'
+                        : 'Microvise ERP CRM',
+                  ),
                   const Gap(14),
                   _CorporateSearchField(
                     controller: _searchController,
@@ -565,9 +589,15 @@ class _DesktopCorporateSidebarState
 }
 
 class _CorporateBrandHeader extends StatelessWidget {
-  const _CorporateBrandHeader({required this.onTap});
+  const _CorporateBrandHeader({
+    required this.onTap,
+    required this.subtitle,
+    required this.tooltip,
+  });
 
   final VoidCallback onTap;
+  final String subtitle;
+  final String tooltip;
 
   static const _logoLift = ColorFilter.matrix(<double>[
     1.25,
@@ -595,7 +625,7 @@ class _CorporateBrandHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: 'Microvise ERP CRM',
+      message: tooltip,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
@@ -616,7 +646,7 @@ class _CorporateBrandHeader extends StatelessWidget {
               // Logo zaten "microvise" markasını taşıyor; altında markayı
               // tekrar etmek yerine sade bir ürün etiketi gösterilir.
               Text(
-                'ERP · CRM',
+                subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -974,17 +1004,22 @@ class _MobileShell extends ConsumerWidget {
     final allowedPages = ref.watch(currentUserPagePermissionsProvider);
     final isBankUser =
         ref.watch(currentUserProfileProvider).value?.isBankLike ?? false;
+    final company = ref.watch(activeCompanyProvider);
+    final yazilim = !isBankUser && company == AppCompany.yazilim;
     final allowedItems = _visibleNavItems(
       allowedPages: allowedPages,
       isBankUser: isBankUser,
+      company: company,
     );
-    final favorites = resolveNavFavorites(
-      paths: ref.watch(navFavoritesProvider),
-      catalog: _navFavoriteCatalog(
-        allowedPages: allowedPages,
-        isBankUser: isBankUser,
-      ),
-    );
+    final favorites = yazilim
+        ? const <NavFavoriteTarget>[]
+        : resolveNavFavorites(
+            paths: ref.watch(navFavoritesProvider),
+            catalog: _navFavoriteCatalog(
+              allowedPages: allowedPages,
+              isBankUser: isBankUser,
+            ),
+          );
     final pinnedItems = _mobilePinnedItems(allowedItems, favorites: favorites);
     final overflowActive = allowedItems.any(
       (item) =>
@@ -1001,9 +1036,24 @@ class _MobileShell extends ConsumerWidget {
       backgroundColor: AppTheme.background,
       body: DecoratedBox(
         decoration: AppTheme.pageCanvas,
-        child: SelectionArea(child: child),
+        child: Column(
+          children: [
+            if (!isBankUser)
+              const SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _CompanySwitcher(),
+                  ),
+                ),
+              ),
+            Expanded(child: SelectionArea(child: child)),
+          ],
+        ),
       ),
-      floatingActionButton: isBankUser
+      floatingActionButton: isBankUser || yazilim
           ? null
           : FloatingActionButton(
               backgroundColor: AppTheme.primary,
@@ -1011,7 +1061,7 @@ class _MobileShell extends ConsumerWidget {
               onPressed: () => _showQuickCreateSheet(context),
               child: const Icon(AppPhosphorIcons.plus),
             ),
-      floatingActionButtonLocation: isBankUser
+      floatingActionButtonLocation: isBankUser || yazilim
           ? null
           : FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
@@ -1367,8 +1417,10 @@ List<_FormsNavSubItem> _formsNavSubItems(bool bankOnly) {
 List<_NavItem> _visibleNavItems({
   required Set<String> allowedPages,
   required bool isBankUser,
+  AppCompany company = AppCompany.innovation,
 }) {
   if (isBankUser) return _bankNavItems;
+  if (company == AppCompany.yazilim) return _yazilimNavItems;
   return _navItems
       .where((item) {
         if (item.pageKey == kPageEInvoice) {
@@ -1729,6 +1781,7 @@ class _TopBar extends StatelessWidget {
         ),
         child: Row(
           children: [
+            const _CompanySwitcher(),
             const Spacer(),
             const _ThemeModeControl(),
             const Gap(6),
@@ -1744,6 +1797,92 @@ class _TopBar extends StatelessWidget {
 ///
 /// `compact: true` yalnızca ikon gösterir (mobil Modüller sayfası);
 /// masaüstünde etiket + açılır menü kullanılır.
+class _CompanySwitcher extends ConsumerWidget {
+  const _CompanySwitcher();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final company = ref.watch(activeCompanyProvider);
+    final isBankUser =
+        ref.watch(currentUserProfileProvider).value?.isBankLike ?? false;
+    if (isBankUser) return const SizedBox.shrink();
+
+    return MenuAnchor(
+      builder: (context, controller, child) => Tooltip(
+        message: 'Şirket: ${appCompanyLabel(company)}',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          onTap: () =>
+              controller.isOpen ? controller.close() : controller.open(),
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.surface.withValues(alpha: 0.85),
+              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              border: Border.all(
+                color: AppTheme.border.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  AppPhosphorIcons.buildings,
+                  size: 18,
+                  color: AppTheme.textSoft,
+                ),
+                const Gap(8),
+                Text(
+                  appCompanyShortLabel(company),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: AppTheme.text,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Gap(2),
+                Icon(
+                  AppPhosphorIcons.caretDown,
+                  size: 18,
+                  color: AppTheme.textMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      menuChildren: [
+        for (final option in AppCompany.values)
+          MenuItemButton(
+            onPressed: () =>
+                ref.read(activeCompanyProvider.notifier).select(option),
+            leadingIcon: Icon(
+              AppPhosphorIcons.buildings,
+              size: 18,
+              color: company == option ? AppTheme.primary : AppTheme.textSoft,
+            ),
+            trailingIcon: company == option
+                ? Icon(
+                    AppPhosphorIcons.check,
+                    size: 16,
+                    color: AppTheme.primary,
+                  )
+                : null,
+            child: Text(
+              appCompanyLabel(option),
+              style: TextStyle(
+                fontWeight: company == option
+                    ? FontWeight.w700
+                    : FontWeight.w500,
+                color: AppTheme.text,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _ThemeModeControl extends ConsumerWidget {
   const _ThemeModeControl({this.compact = false});
 
@@ -2183,6 +2322,33 @@ class _NavItem {
     );
   }
 }
+
+const _yazilimNavItems = <_NavItem>[
+  _NavItem(
+    path: '/yazilim/fatura',
+    label: 'Fatura kes',
+    icon: AppPhosphorIcons.receipt,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/acik',
+    label: 'Açık faturalar',
+    icon: AppPhosphorIcons.invoice,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/sanal-pos',
+    label: 'Sanal POS bekleyen',
+    icon: AppPhosphorIcons.clock,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/tahsilat',
+    label: 'Tahsilat',
+    icon: AppPhosphorIcons.coins,
+    pageKey: 'yazilim',
+  ),
+];
 
 final _navItems = <_NavItem>[
   _NavItem(

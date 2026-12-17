@@ -33,6 +33,7 @@
     { "source": "/pay/:token/og.png", "destination": "/api/invoice-pay?token=:token&og=1" },
     { "source": "/p/:token", "destination": "/api/invoice-pay?token=:token" },
     { "source": "/pay/:token", "destination": "/api/invoice-pay?token=:token" },
+    { "source": "/y/:token", "destination": "/api/yazilim?pay=:token" },
     { "source": "/api/akinsoft/finance/:action", "destination": "/api/akinsoft/finance-:action" },
     { "source": "/api/auth/apple", "destination": "/api/auth/login?apple=login" },
     { "source": "/api/auth/apple-config", "destination": "/api/auth/login?apple=config" },

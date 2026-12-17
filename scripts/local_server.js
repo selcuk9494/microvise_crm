@@ -8982,6 +8982,17 @@ function startLocalServer(options = {}) {
         return handler(req, res);
       }
 
+      const yazilimPay = pathname.match(/^\/y\/([A-Za-z0-9]+)$/);
+      if (yazilimPay) {
+        req.query = req.query || {};
+        req.query.pay = yazilimPay[1];
+        const yazilimHandler = getApiHandler('/api/yazilim');
+        if (!yazilimHandler) {
+          return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Yazılım ödeme bulunamadı');
+        }
+        return yazilimHandler(req, res);
+      }
+
       if (!fs.existsSync(webDir)) {
         return send(
           res,

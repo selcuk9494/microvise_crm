@@ -1,0 +1,237 @@
+const crypto = require('crypto');
+
+// Kuveyt Türk 3D Model. Mevcut Microvise Innovation sanal POS'undan ayrıdır.
+// Hash: base64(sha1(raw)). PHP örneğindeki ikinci sha1 argümanı ham çıktı içindir.
+
+const TEST_PAY_URL =
+  'https://boatest.kuveytturk.com.tr/boa.virtualpos.services/Home/ThreeDModelPayGate';
+const TEST_PROVISION_URL =
+  'https://boatest.kuveytturk.com.tr/boa.virtualpos.services/Home/ThreeDModelProvisionGate';
+const LIVE_PAY_URL =
+  'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelPayGate';
+const LIVE_PROVISION_URL =
+  'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelProvisionGate';
+
+function sha1Base64(value) {
+  return crypto.createHash('sha1').update(String(value), 'utf8').digest('base64');
+}
+
+function kuveytMode() {
+  const raw = String(process.env.KUVEYT_POS_MODE || 'test').trim().toLowerCase();
+  return raw === 'live' || raw === 'production' ? 'live' : 'test';
+}
+
+function kuveytConfig() {
+  const mode = kuveytMode();
+  const testDefaults =
+    mode === 'test'
+      ? {
+          customerId: '97228291',
+          merchantId: '57902',
+          userName: 'TEPKVT2021',
+          password: 'api123',
+        }
+      : {
+          customerId: '',
+          merchantId: '',
+          userName: '',
+          password: '',
+        };
+  return {
+    mode,
+    customerId: String(process.env.KUVEYT_CUSTOMER_ID || testDefaults.customerId).trim(),
+    merchantId: String(process.env.KUVEYT_MERCHANT_ID || testDefaults.merchantId).trim(),
+    userName: String(process.env.KUVEYT_USERNAME || testDefaults.userName).trim(),
+    password: String(process.env.KUVEYT_PASSWORD || testDefaults.password),
+    payUrl: mode === 'live' ? LIVE_PAY_URL : TEST_PAY_URL,
+    provisionUrl: mode === 'live' ? LIVE_PROVISION_URL : TEST_PROVISION_URL,
+  };
+}
+
+function kuveytConfigError(config = kuveytConfig()) {
+  if (!config.customerId || !config.merchantId || !config.userName || !config.password) {
+    return 'Kuveyt Türk sanal POS bilgisi yok. KUVEYT_CUSTOMER_ID, KUVEYT_MERCHANT_ID, KUVEYT_USERNAME ve KUVEYT_PASSWORD tanımlayın.';
+  }
+  return '';
+}
+
+function hashedPassword(password) {
+  return sha1Base64(password);
+}
+
+function payHash({ merchantId, merchantOrderId, amount, okUrl, failUrl, userName, password }) {
+  return sha1Base64(
+    `${merchantId}${merchantOrderId}${amount}${okUrl}${failUrl}${userName}${hashedPassword(password)}`,
+  );
+}
+
+function provisionHash({ merchantId, merchantOrderId, amount, userName, password }) {
+  return sha1Base64(
+    `${merchantId}${merchantOrderId}${amount}${userName}${hashedPassword(password)}`,
+  );
+}
+
+function xmlEscape(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function currencyCode(currency) {
+  const code = String(currency || 'TRY').trim().toUpperCase();
+  if (code === 'USD') return '0840';
+  if (code === 'EUR') return '0978';
+  return '0949';
+}
+
+function toMinorAmount(amount) {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value * 100);
+}
+
+function cardTypeFromNumber(cardNumber) {
+  const digits = String(cardNumber || '').replace(/\D/g, '');
+  if (digits.startsWith('4')) return 'Visa';
+  if (digits.startsWith('9792')) return 'Troy';
+  return 'MasterCard';
+}
+
+function buildPayXml({
+  config,
+  okUrl,
+  failUrl,
+  card,
+  amountMinor,
+  merchantOrderId,
+  currency,
+  holder,
+  clientIp,
+}) {
+  const hash = payHash({
+    merchantId: config.merchantId,
+    merchantOrderId,
+    amount: amountMinor,
+    okUrl,
+    failUrl,
+    userName: config.userName,
+    password: config.password,
+  });
+  const phone = String(holder.phone || '').replace(/\D/g, '');
+  const subscriber = phone.startsWith('90') ? phone.slice(2, 12) : phone.slice(-10);
+  return (
+    '<KuveytTurkVPosMessage xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">' +
+    '<APIVersion>TDV2.0.0</APIVersion>' +
+    `<OkUrl>${xmlEscape(okUrl)}</OkUrl>` +
+    `<FailUrl>${xmlEscape(failUrl)}</FailUrl>` +
+    `<HashData>${xmlEscape(hash)}</HashData>` +
+    `<MerchantId>${xmlEscape(config.merchantId)}</MerchantId>` +
+    `<CustomerId>${xmlEscape(config.customerId)}</CustomerId>` +
+    `<UserName>${xmlEscape(config.userName)}</UserName>` +
+    `<CardNumber>${xmlEscape(card.number)}</CardNumber>` +
+    `<CardExpireDateYear>${xmlEscape(card.year)}</CardExpireDateYear>` +
+    `<CardExpireDateMonth>${xmlEscape(card.month)}</CardExpireDateMonth>` +
+    `<CardCVV2>${xmlEscape(card.cvv)}</CardCVV2>` +
+    `<CardHolderName>${xmlEscape(card.name)}</CardHolderName>` +
+    `<CardType>${xmlEscape(cardTypeFromNumber(card.number))}</CardType>` +
+    '<BatchID>0</BatchID>' +
+    '<TransactionType>Sale</TransactionType>' +
+    '<InstallmentCount>0</InstallmentCount>' +
+    `<Amount>${xmlEscape(amountMinor)}</Amount>` +
+    `<DisplayAmount>${xmlEscape(amountMinor)}</DisplayAmount>` +
+    `<CurrencyCode>${xmlEscape(currencyCode(currency))}</CurrencyCode>` +
+    `<MerchantOrderId>${xmlEscape(merchantOrderId)}</MerchantOrderId>` +
+    '<TransactionSecurity>3</TransactionSecurity>' +
+    '<DeviceData>' +
+    '<DeviceChannel>02</DeviceChannel>' +
+    `<ClientIP>${xmlEscape(clientIp || '127.0.0.1')}</ClientIP>` +
+    '</DeviceData>' +
+    '<CardHolderData>' +
+    `<BillAddrCity>${xmlEscape(holder.city || 'İstanbul')}</BillAddrCity>` +
+    '<BillAddrCountry>792</BillAddrCountry>' +
+    `<BillAddrLine1>${xmlEscape(holder.address || 'Merkez')}</BillAddrLine1>` +
+    `<BillAddrPostCode>${xmlEscape(holder.postCode || '34000')}</BillAddrPostCode>` +
+    `<BillAddrState>${xmlEscape(holder.state || '34')}</BillAddrState>` +
+    `<Email>${xmlEscape(holder.email || 'odeme@microvise.net')}</Email>` +
+    '<MobilePhone>' +
+    '<Cc>90</Cc>' +
+    `<Subscriber>${xmlEscape(subscriber || '5000000000')}</Subscriber>` +
+    '</MobilePhone>' +
+    '</CardHolderData>' +
+    '</KuveytTurkVPosMessage>'
+  );
+}
+
+function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md }) {
+  const hash = provisionHash({
+    merchantId: config.merchantId,
+    merchantOrderId,
+    amount: amountMinor,
+    userName: config.userName,
+    password: config.password,
+  });
+  return (
+    '<KuveytTurkVPosMessage xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">' +
+    '<APIVersion>1.0.0</APIVersion>' +
+    `<HashData>${xmlEscape(hash)}</HashData>` +
+    `<MerchantId>${xmlEscape(config.merchantId)}</MerchantId>` +
+    `<CustomerId>${xmlEscape(config.customerId)}</CustomerId>` +
+    `<UserName>${xmlEscape(config.userName)}</UserName>` +
+    '<TransactionType>Sale</TransactionType>' +
+    '<InstallmentCount>0</InstallmentCount>' +
+    `<CurrencyCode>${xmlEscape(currencyCode(currency))}</CurrencyCode>` +
+    `<Amount>${xmlEscape(amountMinor)}</Amount>` +
+    `<MerchantOrderId>${xmlEscape(merchantOrderId)}</MerchantOrderId>` +
+    '<TransactionSecurity>3</TransactionSecurity>' +
+    '<KuveytTurkVPosAdditionalData>' +
+    '<AdditionalData>' +
+    '<Key>MD</Key>' +
+    `<Data>${xmlEscape(md)}</Data>` +
+    '</AdditionalData>' +
+    '</KuveytTurkVPosAdditionalData>' +
+    '</KuveytTurkVPosMessage>'
+  );
+}
+
+async function postXml(url, xml) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/xml',
+      'Content-Length': Buffer.byteLength(xml).toString(),
+    },
+    body: xml,
+  });
+  return response.text();
+}
+
+function decodeXml(value) {
+  return String(value || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function xmlTag(xml, tag) {
+  const match = String(xml || '').match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
+  return match ? decodeXml(match[1].trim()) : '';
+}
+
+module.exports = {
+  kuveytConfig,
+  kuveytConfigError,
+  sha1Base64,
+  payHash,
+  provisionHash,
+  toMinorAmount,
+  currencyCode,
+  buildPayXml,
+  buildProvisionXml,
+  postXml,
+  xmlTag,
+};

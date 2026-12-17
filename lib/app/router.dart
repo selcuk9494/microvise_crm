@@ -36,7 +36,9 @@ import '../features/reports/reports_screen.dart';
 import '../features/service/service_screen.dart';
 import '../features/service/service_detail_screen.dart';
 import '../features/setup/setup_required_screen.dart';
+import '../features/shell/active_company.dart';
 import '../features/shell/app_shell.dart';
+import '../features/yazilim/yazilim_screen.dart';
 import '../features/tsm_log/tsm_log_screen.dart';
 import '../features/work_orders/work_orders_kanban_screen.dart';
 import '../features/work_orders/work_orders_list_screen.dart';
@@ -60,8 +62,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       apiAuthRefresh.value++;
     }
   });
+  final companyRefresh = ValueNotifier<int>(0);
+  ref.listen<AppCompany>(activeCompanyProvider, (previous, next) {
+    if (previous != next) companyRefresh.value++;
+  });
 
   ref.onDispose(apiAuthRefresh.dispose);
+  ref.onDispose(companyRefresh.dispose);
 
   final routes = <RouteBase>[
     GoRoute(
@@ -285,6 +292,39 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ],
         ),
         GoRoute(
+          path: '/yazilim',
+          redirect: (context, state) {
+            if (state.uri.path == '/yazilim') return '/yazilim/fatura';
+            return null;
+          },
+          routes: [
+            GoRoute(
+              path: 'fatura',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimScreen(section: 'fatura'),
+              ),
+            ),
+            GoRoute(
+              path: 'acik',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimScreen(section: 'acik'),
+              ),
+            ),
+            GoRoute(
+              path: 'sanal-pos',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimScreen(section: 'sanal_pos'),
+              ),
+            ),
+            GoRoute(
+              path: 'tahsilat',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimScreen(section: 'tahsilat'),
+              ),
+            ),
+          ],
+        ),
+        GoRoute(
           path: '/finans',
           pageBuilder: (context, state) =>
               const NoTransitionPage(child: FinanceScreen()),
@@ -360,7 +400,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
   final goRouter = GoRouter(
     routes: routes,
-    refreshListenable: apiAuthRefresh,
+    refreshListenable: Listenable.merge([apiAuthRefresh, companyRefresh]),
     redirect: (context, state) {
       final isConfigured = AppConfig.apiBaseUrl != null;
       final isSetup = state.matchedLocation == '/kurulum';
@@ -372,7 +412,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (!isLoggedIn) return isLoggingIn ? null : '/giris';
       final profile = ref.read(currentUserProfileProvider).value;
       if (isLoggingIn || isSetup) {
-        return (profile?.isBankLike ?? false) ? '/banka-panel' : '/panel';
+        if (profile?.isBankLike ?? false) return '/banka-panel';
+        if (ref.read(activeCompanyProvider) == AppCompany.yazilim) {
+          return '/yazilim/fatura';
+        }
+        return '/panel';
       }
 
       final location = state.matchedLocation;
@@ -394,6 +438,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (!(profile?.isBankLike ?? false) &&
           location == '/formlar/banka-rapor') {
         return '/formlar/basvuru';
+      }
+      if (!(profile?.isBankLike ?? false)) {
+        final company = ref.read(activeCompanyProvider);
+        final onYazilim = location.startsWith('/yazilim');
+        if (company == AppCompany.yazilim && !onYazilim) {
+          return '/yazilim/fatura';
+        }
+        if (company != AppCompany.yazilim && onYazilim) {
+          return '/panel';
+        }
+      }
+      if ((profile?.isBankLike ?? false) && location.startsWith('/yazilim')) {
+        return '/banka-panel';
       }
       if ((profile?.isBankLike ?? false) &&
           (location == '/formlar/basvuru' ||
