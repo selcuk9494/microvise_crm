@@ -362,7 +362,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Kıbrıs e-faturası'),
+        title: const Text('E-fatura yükle'),
         content: SizedBox(
           width: 420,
           child: TextField(
@@ -410,7 +410,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Kıbrıs e-faturası yüklendi.')),
+        const SnackBar(content: Text('E-fatura yüklendi.')),
       );
       await _load();
     } catch (error) {
@@ -684,7 +684,7 @@ class _YazilimInvoiceRow extends StatelessWidget {
         if (hasPdf)
           AppBadge(
             dense: true,
-            label: official.isEmpty ? 'Kıbrıs e-fatura' : official,
+            label: official.isEmpty ? 'E-fatura' : official,
             tone: AppBadgeTone.success,
           )
         else
@@ -724,17 +724,17 @@ class _YazilimInvoiceRow extends StatelessWidget {
       children: [
         _YazilimIconButton(
           tooltip: 'Düzenle',
-          icon: Icons.edit_outlined,
+          icon: Icons.edit,
           onPressed: onEdit,
         ),
         _YazilimIconButton(
           tooltip: 'Kopyala',
-          icon: Icons.copy_outlined,
+          icon: Icons.copy,
           onPressed: onCopy,
         ),
         _YazilimIconButton(
-          tooltip: hasPdf ? 'E-faturayı değiştir' : 'Kıbrıs e-faturası yükle',
-          icon: Icons.picture_as_pdf_outlined,
+          tooltip: hasPdf ? 'E-faturayı değiştir' : 'E-fatura yükle',
+          icon: Icons.picture_as_pdf,
           onPressed: onPdf,
         ),
         _YazilimIconButton(
@@ -793,17 +793,23 @@ class _YazilimIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
+    final color = enabled ? AppTheme.primary : AppTheme.textMuted;
     return Tooltip(
       message: tooltip,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-        onPressed: onPressed,
-        icon: Icon(
-          icon,
-          size: 16,
-          color: enabled ? AppTheme.primary : AppTheme.textMuted,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: color.withValues(alpha: enabled ? 0.14 : 0.08),
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onPressed,
+            child: SizedBox(
+              width: 36,
+              height: 36,
+              child: Icon(icon, size: 20, color: color),
+            ),
+          ),
         ),
       ),
     );
