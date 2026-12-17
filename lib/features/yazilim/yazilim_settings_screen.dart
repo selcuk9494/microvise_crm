@@ -24,7 +24,7 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
   String _mode = 'test';
   bool _loading = true;
   bool _saving = false;
-  bool _hasPassword = false;
+  int _passwordLength = 0;
   String? _error;
 
   @override
@@ -65,10 +65,9 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
             (settings['kuveyt_customer_id'] ?? '').toString();
         _merchantId.text = (settings['merchant_id'] ?? '').toString();
         _userName.text = (settings['user_name'] ?? '').toString();
-        _hasPassword = settings['has_password'] == true;
-        if (_hasPassword) {
-          _password.text = '••••••••';
-        }
+        _passwordLength =
+            int.tryParse('${settings['password_length'] ?? 0}') ?? 0;
+        _password.text = _passwordLength > 0 ? ('•' * _passwordLength) : '';
       } else {
         _mode = (data['mode'] ?? 'test').toString() == 'live' ? 'live' : 'test';
       }
@@ -100,8 +99,7 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
           'kuveytCustomerId': _kuveytCustomerId.text.trim(),
           'merchantId': _merchantId.text.trim(),
           'userName': _userName.text.trim(),
-          if (_password.text.trim().isNotEmpty && _password.text != '••••••••')
-            'password': _password.text,
+          if (!_isPasswordMask(_password.text)) 'password': _password.text,
         },
       );
       if (!mounted) return;
@@ -113,6 +111,12 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  bool _isPasswordMask(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return true;
+    return text.runes.every((rune) => rune == 0x2022);
   }
 
   void _snack(String message) {
@@ -190,9 +194,10 @@ class _YazilimSettingsScreenState extends ConsumerState<YazilimSettingsScreen> {
                         obscureText: true,
                         decoration: InputDecoration(
                           labelText: 'Password',
-                          helperText: _hasPassword
-                              ? 'Boş bırakırsanız mevcut şifre korunur.'
+                          helperText: _passwordLength > 0
+                              ? 'Kayıtlı şifre $_passwordLength karakter. Değiştirmek için yenisini yaz.'
                               : null,
+                          helperMaxLines: 2,
                         ),
                       ),
                       const Gap(16),

@@ -264,6 +264,7 @@ async function loadYazilimPosSettingsMasked() {
     `
       select mode, kuveyt_customer_id, merchant_id, user_name,
              (password is not null and password <> '') as has_password,
+             coalesce(length(password), 0) as password_length,
              updated_at
       from public.yazilim_pos_settings
       order by updated_at desc
@@ -276,7 +277,14 @@ async function loadYazilimPosSettingsMasked() {
     ...row,
     kuveyt_customer_id: String(row.kuveyt_customer_id || '').replace(/\D/g, ''),
     merchant_id: storedMerchantId(row.merchant_id),
+    password_length: Number(row.password_length) || 0,
   };
+}
+
+function isPasswordMask(value) {
+  if (value === undefined || value === null) return true;
+  const text = String(value).trim();
+  return text === '' || /^•+$/.test(text);
 }
 
 function storedMerchantId(value) {
@@ -758,15 +766,11 @@ async function handleCrm(req, res) {
       );
     }
     const userName = String(body.userName || body.username || '').trim();
-  const passwordRaw = body.password;
+    const passwordRaw = body.password;
     const existing = await query(
       `select id, password from public.yazilim_pos_settings order by updated_at desc limit 1`,
     );
-    const keepPassword =
-      passwordRaw === undefined ||
-      passwordRaw === null ||
-      String(passwordRaw) === '••••••••' ||
-      String(passwordRaw).trim() === '';
+    const keepPassword = isPasswordMask(passwordRaw);
     const password = keepPassword
       ? existing.rows[0]?.password || ''
       : String(passwordRaw);
