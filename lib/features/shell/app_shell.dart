@@ -635,31 +635,9 @@ class _CorporateBrandHeader extends StatelessWidget {
   final String subtitle;
   final String tooltip;
 
-  static const _logoLift = ColorFilter.matrix(<double>[
-    1.25,
-    0,
-    0,
-    0,
-    22,
-    0,
-    1.25,
-    0,
-    0,
-    22,
-    0,
-    0,
-    1.25,
-    0,
-    22,
-    0,
-    0,
-    0,
-    1,
-    0,
-  ]);
-
   @override
   Widget build(BuildContext context) {
+    final onDark = AppTheme.isDark || _CorporateNav.navy;
     return Tooltip(
       message: tooltip,
       child: InkWell(
@@ -670,14 +648,7 @@ class _CorporateBrandHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Logo parlaklık filtresi yalnızca koyu ray için; açık menüde
-              // logo olduğu gibi gösterilir.
-              AppTheme.isDark || _CorporateNav.navy
-                  ? ColorFiltered(
-                      colorFilter: _logoLift,
-                      child: _brandLogoImage(height: 28),
-                    )
-                  : _brandLogoImage(height: 28),
+              _brandWordmark(onDark: onDark),
               const Gap(5),
               // Logo zaten "microvise" markasını taşıyor; altında markayı
               // tekrar etmek yerine sade bir ürün etiketi gösterilir.
@@ -1771,17 +1742,25 @@ Future<void> _showMobileAccountSheet(
   );
 }
 
-/// Transparent wordmark — no chip/pill behind the logo in either theme.
-Widget _brandLogoImage({
-  required double height,
-  Alignment alignment = Alignment.centerLeft,
-}) {
-  return Image.asset(
-    'assets/images/logo_v2.png',
-    height: height,
-    fit: BoxFit.contain,
-    alignment: alignment,
-    filterQuality: FilterQuality.high,
+/// Sol üst marka: yalnızca "microvise" yazısı. Simge yok.
+Widget _brandWordmark({required bool onDark}) {
+  const blue = Color(0xFF2F8CFF);
+  final gray = onDark ? const Color(0xFFC5CCD4) : const Color(0xFF8E949E);
+  const style = TextStyle(
+    fontSize: 22,
+    fontWeight: FontWeight.w800,
+    letterSpacing: -0.7,
+    height: 1,
+  );
+  return Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(text: 'micro', style: style.copyWith(color: blue)),
+        TextSpan(text: 'vise', style: style.copyWith(color: gray)),
+      ],
+    ),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
   );
 }
 
