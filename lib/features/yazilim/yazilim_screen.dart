@@ -112,9 +112,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _error = null;
     });
     try {
+      final archive = _statusFilter == 'passive';
       final data = await api.getJson(
         '/yazilim',
-        queryParameters: {'view': widget.section},
+        queryParameters: {'view': archive ? 'pasif' : widget.section},
       );
       if (!mounted) return;
       setState(() {
@@ -141,6 +142,81 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   Future<void> _openNewInvoice() async {
     final saved = await context.push<bool>('/yazilim/fatura/yeni');
     if (saved == true && mounted) await _load();
+  }
+
+  Future<void> _setInvoiceActive(Map<String, dynamic> invoice, bool active) async {
+    final number = (invoice['invoice_number'] ?? 'Fatura').toString();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(active ? 'Aktife al' : 'Pasife al'),
+        content: Text(
+          active
+              ? '$number yeniden listede görünsün mü?'
+              : '$number pasif listeye alınsın mı? Açık faturalardan kalkar.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(active ? 'Geri al' : 'Pasife al'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': active ? 'activate' : 'deactivate'},
+        body: {'invoiceId': '${invoice['id']}'},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(active ? '$number aktife alındı.' : '$number pasife alındı.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('İşlem olmadı: $error')),
+      );
+    }
+  }
+
+  Future<void> _purgeInvoice(Map<String, dynamic> invoice) async {
+    final number = (invoice['invoice_number'] ?? 'Fatura').toString();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Faturayı sil'),
+        content: Text('$number kalıcı olarak silinsin mi? Bu geri alınamaz.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sil')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'purge'},
+        body: {'invoiceId': '${invoice['id']}'},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$number silindi.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Silinemedi: $error')),
+      );
+    }
   }
 
   Future<void> _openEditInvoice(String id) async {
@@ -251,10 +327,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       subtitle: _subtitle,
       compactHeader: false,
       actions: [
-        if (widget.section == 'fatura')
-            FilledButton(
+        if (widget.section == 'fatura' || widget.section == 'acik')
+          FilledButton(
             onPressed: _loading ? null : _openNewInvoice,
-            child: const Text('+ Yeni fatura'),
+            child: const Text('Fatura kes'),
           ),
       ],
       body: _loading
@@ -282,7 +358,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         if (!haystack.contains(query)) return false;
       }
       final status = (invoice['status'] ?? '').toString();
-      if (_statusFilter != 'all' && status != _statusFilter) return false;
+      if (_statusFilter == 'passive') {
+        if (invoice['is_active'] != false) return false;
+      } else if (_statusFilter != 'all' && status != _statusFilter) {
+        return false;
+      }
       if (_pdfFilter == 'yes' && !_hasPdf(invoice)) return false;
       if (_pdfFilter == 'no' && _hasPdf(invoice)) return false;
       final when = _invoiceDate(invoice);
@@ -354,12 +434,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Kalan', 112, end: true),
               _ErpColumn('Durum', 108),
               _ErpColumn('E-fatura', 140),
-              _ErpColumn('İşlem', 88),
+              _ErpColumn('İşlem', 168),
             ],
             rows: [
               for (final invoice in slice) _invoiceCells(invoice, money),
             ],
-            emptyTitle: widget.section == 'acik'
+            emptyTitle: _statusFilter == 'passive'
+                ? 'Pasif fatura yok'
+                : widget.section == 'acik'
                 ? 'Açık fatura bulunamadı'
                 : 'Fatura bulunamadı',
             emptyDescription: 'Filtreleri temizleyin veya yeni fatura oluşturun.',
@@ -421,6 +503,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   DropdownMenuItem(value: 'draft', child: Text('Taslak')),
                   DropdownMenuItem(value: 'paid', child: Text('Tahsil')),
                   DropdownMenuItem(value: 'cancelled', child: Text('İptal')),
+                  DropdownMenuItem(value: 'passive', child: Text('Pasif')),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
@@ -507,6 +590,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
     final open = total - paid;
     final status = (invoice['status'] ?? '').toString();
+    final passive = invoice['is_active'] == false;
     final hasPdf = _hasPdf(invoice);
     final official = (invoice['external_invoice_number'] ?? '').toString().trim();
     final when = _invoiceDate(invoice);
@@ -526,13 +610,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         end: true,
         color: open > 0.009 ? _Erp.warningText : _Erp.successText,
       ),
-      _erpBadge(_invoiceStatus(status), _invoiceToneName(status)),
+      _erpBadge(
+        passive ? 'Pasif' : _invoiceStatus(status),
+        passive ? 'neutral' : _invoiceToneName(status),
+      ),
       hasPdf
           ? _erpBadge(official.isEmpty ? 'Var' : official, 'success')
           : _erpTd('—', color: _Erp.muted),
       Row(
         children: [
-          _paymentLink('Aç', () => _openEditInvoice('${invoice['id']}')),
+          if (!passive) _paymentLink('Düzenle', () => _openEditInvoice('${invoice['id']}')),
+          if (passive) ...[
+            _paymentLink('Geri al', () => _setInvoiceActive(invoice, true)),
+            _paymentLink('Sil', () => _purgeInvoice(invoice)),
+          ],
           PopupMenuButton<String>(
             tooltip: 'Diğer',
             padding: EdgeInsets.zero,
@@ -547,6 +638,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   if (canPay) _createLink('${invoice['id']}');
                 case 'mail':
                   if (canPay) _sendMail('${invoice['id']}');
+                case 'passive':
+                  _setInvoiceActive(invoice, false);
               }
             },
             itemBuilder: (context) => [
@@ -562,6 +655,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 enabled: canPay,
                 child: const Text('Mail'),
               ),
+              if (!passive)
+                const PopupMenuItem(value: 'passive', child: Text('Pasife al')),
             ],
           ),
         ],
@@ -608,6 +703,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   }
 
   void _applyInvoiceFilters() {
+    final reload = _statusDraft == 'passive' || _statusFilter == 'passive';
     setState(() {
       _query = _queryController.text;
       _statusFilter = _statusDraft;
@@ -617,9 +713,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _invoiceTo = _invoiceToDraft;
       _invoicePage = 1;
     });
+    if (reload) _load();
   }
 
   void _clearInvoiceFilters() {
+    final reload = _statusFilter == 'passive';
     setState(() {
       _query = '';
       _queryController.clear();
@@ -635,6 +733,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _invoiceToDraft = null;
       _invoicePage = 1;
     });
+    if (reload) _load();
   }
 
   List<Map<String, dynamic>> get _visiblePayments {

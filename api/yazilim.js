@@ -979,20 +979,22 @@ async function handleCrm(req, res) {
       return ok(req, res, { payments: result.rows, mode: posConfig.mode });
     }
     const onlyOpen = view === 'acik';
+    const onlyPassive = view === 'pasif';
     const result = await query(
       `
         select
           id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
           description, currency, grand_total, paid_amount, status, created_at, invoice_date,
-          external_invoice_number, external_pdf_name,
+          is_active, external_invoice_number, external_pdf_name,
           (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
-        where is_active = true
+        where ($2::boolean = true or is_active = true)
+          and ($2::boolean = false or is_active = false)
           and ($1::boolean = false or (status in ('open', 'partial') and grand_total - paid_amount > 0.009))
         order by created_at desc
         limit 200
       `,
-      [onlyOpen],
+      [onlyOpen, onlyPassive],
     );
     return ok(req, res, { invoices: result.rows, mode: posConfig.mode });
   }
@@ -1149,6 +1151,59 @@ async function handleCrm(req, res) {
       message,
       log: lines.join('\n'),
     });
+  }
+  if (action === 'deactivate' || action === 'activate') {
+    const invoiceId = String(body.invoiceId || body.id || '').trim();
+    if (!invoiceId) return badRequest(req, res, 'Fatura yok.');
+    const active = action === 'activate';
+    const updated = await query(
+      `
+        update public.yazilim_invoices
+        set is_active = $2
+        where id = $1
+        returning id, invoice_number, is_active
+      `,
+      [invoiceId, active],
+    );
+    if (!updated.rows.length) return badRequest(req, res, 'Fatura bulunamadı.');
+    if (!active) {
+      await query(
+        `
+          update public.yazilim_pos_payments
+          set status = 'cancelled'
+          where invoice_id = $1 and status in ('pending', 'awaiting_3d', 'failed')
+        `,
+        [invoiceId],
+      );
+    }
+    return ok(req, res, { invoice: updated.rows[0] });
+  }
+  if (action === 'purge') {
+    const invoiceId = String(body.invoiceId || body.id || '').trim();
+    if (!invoiceId) return badRequest(req, res, 'Fatura yok.');
+    const found = await query(
+      `select id, is_active, paid_amount from public.yazilim_invoices where id = $1`,
+      [invoiceId],
+    );
+    const invoice = found.rows[0];
+    if (!invoice) return badRequest(req, res, 'Fatura bulunamadı.');
+    if (invoice.is_active) return badRequest(req, res, 'Önce faturayı pasife alın.');
+    if (Number(invoice.paid_amount || 0) > 0.009) {
+      return badRequest(req, res, 'Tahsilatı duran fatura silinemez.');
+    }
+    const paid = await query(
+      `
+        select id from public.yazilim_pos_payments
+        where invoice_id = $1 and status = 'paid'
+        limit 1
+      `,
+      [invoiceId],
+    );
+    if (paid.rows.length) return badRequest(req, res, 'Kart tahsilatı duran fatura silinemez.');
+    await query(`delete from public.yazilim_pos_payments where invoice_id = $1`, [invoiceId]);
+    await query(`delete from public.yazilim_invoice_items where invoice_id = $1`, [invoiceId]);
+    await query(`delete from public.yazilim_invoices where id = $1 and is_active = false`, [invoiceId]);
+    return ok(req, res, { ok: true });
   }
   if (action === 'save') {
     const invoiceId = String(body.id || body.invoiceId || '').trim();
