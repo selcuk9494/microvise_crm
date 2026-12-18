@@ -302,7 +302,8 @@ function postXmlViaRelay(relayUrl, token, url, xml) {
         res.on('end', () => {
           const text = Buffer.concat(parts).toString('utf8');
           if (res.statusCode !== 200) {
-            reject(new Error(`Ofis ileticisi yanıtı ${res.statusCode || 0}`));
+            const detail = text.replace(/\s+/g, ' ').trim().slice(0, 180);
+            reject(new Error(`Ofis ileticisi yanıtı ${res.statusCode || 0}${detail ? `: ${detail}` : ''}`));
             return;
           }
           resolve(text);

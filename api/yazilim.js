@@ -604,7 +604,13 @@ async function handlePublicPay(req, res, token) {
       address: 'Merkez',
     },
   });
-  const bankHtml = await postXml(config.payUrl, xml);
+  let bankHtml = '';
+  try {
+    bankHtml = await postXml(config.payUrl, xml);
+  } catch (error) {
+    sendHtml(res, 200, paymentForm(payment, 'Banka bağlantısı kurulamadı. Biraz sonra yeniden deneyin.', posConfig.mode));
+    return;
+  }
   await query(
     `update public.yazilim_pos_payments set status = 'awaiting_3d' where id = $1 and status <> 'paid'`,
     [payment.id],
@@ -748,7 +754,14 @@ async function handleCallback(req, res, token, failed) {
     currency: payment.currency,
     md,
   });
-  const provision = await postXml(config.provisionUrl, xml);
+  let provision = '';
+  try {
+    provision = await postXml(config.provisionUrl, xml);
+  } catch (error) {
+    await markFailed(payment, 'relay', 'Banka bağlantısı kurulamadı');
+    sendHtml(res, 200, htmlPage('Banka bağlantısı yok', '<h1>Ödeme onayı bankaya ulaşmadı</h1>'));
+    return;
+  }
   const provisionCode = xmlTag(provision, 'ResponseCode');
   const provisionMessage = bankText(xmlTag(provision, 'ResponseMessage'));
   if (provisionCode !== '00') {
