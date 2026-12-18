@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gap/gap.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../app/theme/app_theme.dart';
@@ -517,10 +518,10 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     final isMobileLayout = screenWidth < 980;
     final title = _yazilimMode
         ? (_isReadOnly
-              ? 'Yazılım faturası — görüntüle'
+              ? 'Fatura'
               : _isEditing
-              ? 'Yazılım faturası — düzenle'
-              : 'Yazılım faturası')
+              ? 'Faturayı düzenle'
+              : 'Yeni fatura')
         : _isReadOnly
         ? (isMobileLayout
               ? (_isSales ? 'Faturayı görüntüle' : 'Alış görüntüle')
@@ -551,9 +552,18 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
       openButtonLabel: _yazilimMode ? 'Faturayı Kaydet' : null,
     );
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
+    return _yazilimChrome(
+      Scaffold(
+      backgroundColor: _yazilimMode
+          ? const Color(0xFFF4F6F9)
+          : AppTheme.background,
       appBar: AppBar(
+        backgroundColor: _yazilimMode ? Colors.white : null,
+        surfaceTintColor: _yazilimMode ? Colors.white : null,
+        elevation: _yazilimMode ? 0 : null,
+        shape: _yazilimMode
+            ? const Border(bottom: BorderSide(color: Color(0xFFE2E8F0)))
+            : null,
         title: Text(title),
         actions: [
           if (!isMobileLayout && !_isReadOnly) ...[
@@ -581,7 +591,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(LucideIcons.save, size: 18),
-              label: const Text('Kaydet'),
+              label: Text(_yazilimMode ? 'Kaydet' : 'Kaydet'),
             ),
             const Gap(12),
           ],
@@ -651,6 +661,7 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
                         ),
                         const Gap(14),
                         _DesktopItemsTable(
+                          erp: _yazilimMode,
                           items: _items,
                           productsAsync: productsAsync,
                           taxRatesAsync: taxRatesAsync,
@@ -980,6 +991,86 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
           },
         ),
       ),
+    ),
+    );
+  }
+
+  Widget _yazilimChrome(Widget child) {
+    if (!_yazilimMode) return child;
+    final base = Theme.of(context);
+    final inter = GoogleFonts.interTextTheme(base.textTheme).apply(
+      bodyColor: const Color(0xFF0F172A),
+      displayColor: const Color(0xFF0F172A),
+    );
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+    );
+    return Theme(
+      data: base.copyWith(
+        scaffoldBackgroundColor: const Color(0xFFF4F6F9),
+        textTheme: inter,
+        appBarTheme: AppBarTheme(
+          backgroundColor: Colors.white,
+          foregroundColor: const Color(0xFF0F172A),
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          titleTextStyle: GoogleFonts.inter(
+            fontSize: 20,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          isDense: true,
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 10,
+          ),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: const BorderSide(color: Color(0xFF2563EB)),
+          ),
+          labelStyle: GoogleFonts.inter(
+            fontSize: 12,
+            color: const Color(0xFF475569),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF1D4ED8),
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            textStyle: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFF475569),
+            textStyle: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        dividerTheme: const DividerThemeData(
+          color: Color(0xFFEEF2F7),
+          thickness: 1,
+          space: 1,
+        ),
+      ),
+      child: child,
     );
   }
 
@@ -1656,6 +1747,7 @@ class _AddressBox extends StatelessWidget {
 
 class _DesktopItemsTable extends StatelessWidget {
   const _DesktopItemsTable({
+    this.erp = false,
     required this.items,
     required this.productsAsync,
     required this.taxRatesAsync,
@@ -1678,6 +1770,7 @@ class _DesktopItemsTable extends StatelessWidget {
   final VoidCallback onProductSearch;
   final VoidCallback onAdd;
   final ValueChanged<int> onRemove;
+  final bool erp;
 
   @override
   Widget build(BuildContext context) {
@@ -1729,6 +1822,7 @@ class _DesktopItemsTable extends StatelessWidget {
                         children: [
                           _InvoiceTableHeader(
                             pricesIncludeVat: pricesIncludeVat,
+                            erp: erp,
                           ),
                           for (var i = 0; i < items.length; i++)
                             _InvoiceTableRow(
@@ -1794,15 +1888,21 @@ class _SectionTab extends StatelessWidget {
 }
 
 class _InvoiceTableHeader extends StatelessWidget {
-  const _InvoiceTableHeader({required this.pricesIncludeVat});
+  const _InvoiceTableHeader({required this.pricesIncludeVat, this.erp = false});
 
   final bool pricesIncludeVat;
+  final bool erp;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 42,
-      color: AppTheme.tableHeaderBg,
+      height: erp ? 36 : 42,
+      decoration: BoxDecoration(
+        color: erp ? const Color(0xFFF8FAFC) : AppTheme.tableHeaderBg,
+        border: erp
+            ? const Border(bottom: BorderSide(color: Color(0xFFEEF2F7)))
+            : null,
+      ),
       child: Row(
         children: [
           const _HeaderCell('Ürün', width: 330),
