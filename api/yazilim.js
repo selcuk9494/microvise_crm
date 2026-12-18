@@ -823,9 +823,13 @@ async function handleCallback(req, res, token, failed) {
   const xml = buildProvisionXml({
     config,
     amountMinor: payment.amount_minor,
-    merchantOrderId: payment.merchant_order_id,
+    merchantOrderId: xmlTag(raw, 'MerchantOrderId') || payment.merchant_order_id,
     currency: payment.currency,
     md,
+    merchantId: xmlTag(raw, 'MerchantId'),
+    customerId: xmlTag(raw, 'CustomerId'),
+    currencyCodeValue: xmlTag(raw, 'CurrencyCode'),
+    amount: bankAmount,
   });
   let provision = '';
   try {

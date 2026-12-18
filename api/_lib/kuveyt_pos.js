@@ -240,14 +240,25 @@ function buildPayXml({
   );
 }
 
-function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md }) {
-  const merchantId = bankInteger(config.merchantId);
-  const customerId = bankInteger(config.customerId);
-  const amount = String(Math.round(Number(amountMinor) || 0));
+function buildProvisionXml({
+  config,
+  amountMinor,
+  merchantOrderId,
+  currency,
+  md,
+  merchantId,
+  customerId,
+  currencyCodeValue,
+  amount,
+}) {
+  const merchant = bankInteger(merchantId || config.merchantId);
+  const customer = bankInteger(customerId || config.customerId);
+  const amountText = String(amount || Math.round(Number(amountMinor) || 0));
+  const currencyText = String(currencyCodeValue || currencyCode(currency));
   const hash = provisionHash({
-    merchantId,
+    merchantId: merchant,
     merchantOrderId,
-    amount,
+    amount: amountText,
     userName: config.userName,
     password: config.password,
   });
@@ -255,13 +266,13 @@ function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md 
     '<KuveytTurkVPosMessage xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">' +
     '<APIVersion>1.0.0</APIVersion>' +
     `<HashData>${xmlEscape(hash)}</HashData>` +
-    `<MerchantId>${xmlEscape(merchantId)}</MerchantId>` +
-    `<CustomerId>${xmlEscape(customerId)}</CustomerId>` +
+    `<MerchantId>${xmlEscape(merchant)}</MerchantId>` +
+    `<CustomerId>${xmlEscape(customer)}</CustomerId>` +
     `<UserName>${xmlEscape(config.userName)}</UserName>` +
     '<TransactionType>Sale</TransactionType>' +
     '<InstallmentCount>0</InstallmentCount>' +
-    `<CurrencyCode>${xmlEscape(currencyCode(currency))}</CurrencyCode>` +
-    `<Amount>${xmlEscape(amount)}</Amount>` +
+    `<CurrencyCode>${xmlEscape(currencyText)}</CurrencyCode>` +
+    `<Amount>${xmlEscape(amountText)}</Amount>` +
     `<MerchantOrderId>${xmlEscape(merchantOrderId)}</MerchantOrderId>` +
     '<TransactionSecurity>3</TransactionSecurity>' +
     '<KuveytTurkVPosAdditionalData>' +
