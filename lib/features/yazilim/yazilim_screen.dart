@@ -354,6 +354,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           invoice['description'],
           invoice['external_invoice_number'],
           invoice['external_pdf_name'],
+          invoice['list_note'],
         ].map((value) => (value ?? '').toString().toLowerCase()).join(' ');
         if (!haystack.contains(query)) return false;
       }
@@ -430,6 +431,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Cari', 168, flex: 2),
               _ErpColumn('Tarih', 92),
               _ErpColumn('Açıklama', 140, flex: 2),
+              _ErpColumn('Etiket', 132),
               _ErpColumn('Toplam', 124, end: true),
               _ErpColumn('Kalan', 124, end: true),
               _ErpColumn('Durum', 76),
@@ -607,6 +609,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _erpTd((invoice['customer_name'] ?? '—').toString(), lines: 2),
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
       _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary, lines: 2),
+      _invoiceTagChip(invoice),
       _moneyCell(total, currency),
       _moneyCell(openAmount, currency, open: true, rate: rate),
       _erpBadge(
@@ -639,9 +642,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   if (!passive) _sendMail('${invoice['id']}');
                 case 'passive':
                   _setInvoiceActive(invoice, false);
+                case 'tag':
+                  _editInvoiceTag(invoice);
               }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(value: 'tag', child: Text('Etiket')),
               const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
               const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
               PopupMenuItem(
@@ -661,6 +667,178 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         ],
       ),
     ];
+  }
+
+  static const _tagColors = <String, Color>{
+    'orange': Color(0xFFF59E0B),
+    'blue': Color(0xFF2563EB),
+    'purple': Color(0xFF7C3AED),
+    'green': Color(0xFF16A34A),
+    'pink': Color(0xFFDB2777),
+    'teal': Color(0xFF0D9488),
+  };
+
+  Widget _invoiceTagChip(Map<String, dynamic> invoice) {
+    final note = (invoice['list_note'] ?? '').toString().trim();
+    final color = _tagColors[invoice['list_note_color']] ?? _tagColors['orange']!;
+    if (note.isEmpty) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: InkWell(
+          onTap: () => _editInvoiceTag(invoice),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+            ),
+            child: Text(
+              'Etiket',
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: _Erp.muted,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: InkWell(
+        onTap: () => _editInvoiceTag(invoice),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.45)),
+          ),
+          child: Text(
+            note,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editInvoiceTag(Map<String, dynamic> invoice) async {
+    final controller = TextEditingController(
+      text: (invoice['list_note'] ?? '').toString(),
+    );
+    var colorKey = (invoice['list_note_color'] ?? 'orange').toString();
+    if (!_tagColors.containsKey(colorKey)) colorKey = 'orange';
+    final result = await showDialog<Map<String, String?>>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setLocal) {
+            return AlertDialog(
+              title: const Text('Fatura etiketi'),
+              content: SizedBox(
+                width: 380,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: controller,
+                      autofocus: true,
+                      maxLength: 80,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(
+                        labelText: 'Etiket',
+                        hintText: 'CAPİTAL',
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final entry in _tagColors.entries)
+                          InkWell(
+                            onTap: () => setLocal(() => colorKey = entry.key),
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: entry.value,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: colorKey == entry.key
+                                      ? const Color(0xFF0F172A)
+                                      : Colors.white,
+                                  width: colorKey == entry.key ? 3 : 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, {'note': ''}),
+                  child: const Text('Sil'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Vazgeç'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, {
+                    'note': controller.text.trim(),
+                    'color': colorKey,
+                  }),
+                  child: const Text('Kaydet'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'tag'},
+        body: {
+          'invoiceId': '${invoice['id']}',
+          'note': result['note'] ?? '',
+          'color': result['color'] ?? 'orange',
+        },
+      );
+      if (!mounted) return;
+      final saved = (result['note'] ?? '').trim();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(saved.isEmpty ? 'Etiket silindi.' : 'Etiket kaydedildi.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Etiket kaydedilemedi: $error')),
+      );
+    }
   }
 
   Widget _moneyCell(

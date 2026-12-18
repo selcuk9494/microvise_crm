@@ -96,7 +96,9 @@ async function ensureYazilimTables() {
       add column if not exists subtotal numeric(14, 2) not null default 0,
       add column if not exists tax_total numeric(14, 2) not null default 0,
       add column if not exists discount_total numeric(14, 2) not null default 0,
-      add column if not exists exchange_rate numeric(14, 6) not null default 1
+      add column if not exists exchange_rate numeric(14, 6) not null default 1,
+      add column if not exists list_note text,
+      add column if not exists list_note_color text
   `);
   await query(`
     create table if not exists public.yazilim_invoice_items (
@@ -1249,7 +1251,7 @@ async function handleCrm(req, res) {
         select
           id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
           description, currency, exchange_rate, grand_total, paid_amount, status, created_at, invoice_date,
-          is_active, external_invoice_number, external_pdf_name,
+          is_active, list_note, list_note_color, external_invoice_number, external_pdf_name,
           (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
         where ($2::boolean = true or is_active = true)
@@ -1997,6 +1999,25 @@ async function handleCrm(req, res) {
       [invoice.id, pdf, filename, official],
     );
     return ok(req, res, { ok: true, externalInvoiceNumber: official || invoice.external_invoice_number });
+  }
+  if (action === 'tag') {
+    const invoiceId = String(body.invoiceId || body.id || '').trim();
+    if (!invoiceId) return badRequest(req, res, 'Fatura yok.');
+    const note = String(body.note || '').trim().slice(0, 80);
+    const colors = new Set(['orange', 'blue', 'purple', 'green', 'pink', 'teal']);
+    const color = colors.has(String(body.color || '')) ? String(body.color) : 'orange';
+    const updated = await query(
+      `
+        update public.yazilim_invoices
+        set list_note = nullif($2, ''),
+            list_note_color = case when nullif($2, '') is null then null else $3 end
+        where id = $1
+        returning id, list_note, list_note_color
+      `,
+      [invoiceId, note, color],
+    );
+    if (!updated.rows.length) return badRequest(req, res, 'Fatura bulunamadı.');
+    return ok(req, res, { invoice: updated.rows[0] });
   }
   return badRequest(req, res, 'Bilinmeyen işlem.');
 }
