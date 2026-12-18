@@ -422,11 +422,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
-        const Gap(8),
+        const Gap(12),
         Expanded(
           child: _erpSheet(
-            rowHeight: 40,
-            headerColor: const Color(0xFFF1F5F9),
+            rowHeight: 48,
+            headerColor: const Color(0xFFF8FAFC),
             rowFills: _zebra(slice.length),
             columns: const [
               _ErpColumn('Fatura No', 124),
@@ -471,7 +471,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         child: Column(
           children: [
             Row(
@@ -592,7 +592,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   List<Color> _zebra(int count) {
     return [
       for (var i = 0; i < count; i++)
-        i.isEven ? const Color(0xFFF5F7FB) : Colors.white,
+        i.isEven ? const Color(0xFFFCFCFD) : Colors.white,
     ];
   }
 
@@ -615,8 +615,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return Row(
       children: [
         Container(
-          width: 22,
-          height: 22,
+          width: 26,
+          height: 26,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: hue.withValues(alpha: 0.16),
@@ -639,10 +639,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: GoogleFonts.inter(
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
               color: _Erp.text,
-              height: 1.15,
+              height: 1.2,
               letterSpacing: -0.1,
             ),
           ),
@@ -915,7 +915,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final fx = code != 'TRY' && code != 'TL';
     final number = NumberFormat('#,##0.00', 'tr_TR').format(amount);
     final currencyColor = switch (code) {
-      'USD' => const Color(0xFFB45309),
+      'USD' => const Color(0xFFD97706),
       'EUR' => const Color(0xFF1D4ED8),
       'GBP' => const Color(0xFF047857),
       _ => _Erp.secondary,
@@ -927,20 +927,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           TextSpan(
             text: number,
             style: GoogleFonts.inter(
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
               color: amountColor,
-              height: 1.1,
+              height: 1.15,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           TextSpan(
             text: fx ? ' $code' : ' ₺',
             style: GoogleFonts.inter(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
               color: currencyColor,
-              height: 1.1,
+              height: 1.15,
             ),
           ),
         ],
@@ -962,9 +962,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: GoogleFonts.inter(
-            fontSize: 10,
+            fontSize: 11,
             fontWeight: FontWeight.w600,
-            color: _Erp.primary,
+            color: const Color(0xFF60A5FA),
             height: 1.1,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
@@ -1119,11 +1119,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _paymentFilterBar(canAct),
-        const Gap(8),
+        const Gap(12),
         Expanded(
           child: _erpSheet(
-            rowHeight: 40,
-            headerColor: const Color(0xFFF1F5F9),
+            rowHeight: 48,
+            headerColor: const Color(0xFFF8FAFC),
             rowFills: _zebra(slice.length),
             columns: const [
               _ErpColumn('Cari', 240, flex: 1),
@@ -1174,7 +1174,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         child: Column(
           children: [
             Row(
@@ -1414,7 +1414,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       maxLines: lines,
       overflow: TextOverflow.ellipsis,
       style: GoogleFonts.inter(
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
         color: color ?? _Erp.text,
         height: 1.15,
@@ -1454,14 +1454,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
-                    height: header ? 30 : rowHeight,
+                    height: header ? 34 : rowHeight,
                     child: Row(
                       children: [
                         for (var i = 0; i < columns.length; i++)
                           SizedBox(
                             width: widths[i],
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
                               child: Align(
                                 alignment: columns[i].end
                                     ? Alignment.centerRight
@@ -1478,9 +1478,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
                                           letterSpacing: 0.2,
-                                          color: headerColor == null
-                                              ? _Erp.muted
-                                              : const Color(0xFF334155),
+                                          color: _Erp.muted,
                                         ),
                                       )
                                     : cells[i],
@@ -2145,7 +2143,7 @@ class _ErpColumn {
 }
 
 class _Erp {
-  static const canvas = Color(0xFFF4F6F9);
+  static const canvas = Color(0xFFF8FAFC);
   static const text = Color(0xFF0F172A);
   static const secondary = Color(0xFF475569);
   static const muted = Color(0xFF64748B);
