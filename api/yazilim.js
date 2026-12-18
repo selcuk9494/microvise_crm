@@ -67,7 +67,9 @@ async function ensureYazilimTables() {
   `);
   await query(`
     alter table public.yazilim_pos_payments
-      add column if not exists reminded_at timestamptz
+      add column if not exists reminded_at timestamptz,
+      add column if not exists bank_request_xml text,
+      add column if not exists bank_response_xml text
   `);
   await query(`
     create index if not exists idx_yazilim_pos_payments_invoice
@@ -656,9 +658,17 @@ async function handlePublicPay(req, res, token) {
   try {
     bankHtml = await postXml(config.payUrl, xml);
   } catch (error) {
+    await query(
+      `update public.yazilim_pos_payments set bank_request_xml = $2, bank_response_xml = $3 where id = $1`,
+      [payment.id, redactBankXml(xml), redactBankXml(error.message)],
+    );
     sendHtml(res, 200, paymentForm(payment, 'Banka bağlantısı kurulamadı. Biraz sonra yeniden deneyin.', posConfig.mode));
     return;
   }
+  await query(
+    `update public.yazilim_pos_payments set bank_request_xml = $2, bank_response_xml = $3 where id = $1`,
+    [payment.id, redactBankXml(xml), redactBankXml(bankHtml)],
+  );
   await query(
     `update public.yazilim_pos_payments set status = 'awaiting_3d' where id = $1 and status <> 'paid'`,
     [payment.id],
@@ -684,6 +694,15 @@ function formField(html, name) {
     if (match) return bankText(match[1]);
   }
   return '';
+}
+
+function redactBankXml(value) {
+  return String(value || '')
+    .replace(/<HashData>[\s\S]*?<\/HashData>/gi, '<HashData>[gizli]</HashData>')
+    .replace(/<CardNumber>[\s\S]*?<\/CardNumber>/gi, '<CardNumber>[kart]</CardNumber>')
+    .replace(/<CardCVV2>[\s\S]*?<\/CardCVV2>/gi, '<CardCVV2>[gizli]</CardCVV2>')
+    .replace(/<Password>[\s\S]*?<\/Password>/gi, '<Password>[gizli]</Password>')
+    .slice(0, 12000);
 }
 
 function bankPlain(value) {
@@ -770,6 +789,12 @@ async function handleCallback(req, res, token, failed) {
   try {
     raw = decodeURIComponent(raw);
   } catch (_) {}
+  if (raw) {
+    await query(
+      `update public.yazilim_pos_payments set bank_response_xml = $2 where id = $1`,
+      [payment.id, redactBankXml(raw)],
+    );
+  }
   const code = xmlTag(raw, 'ResponseCode');
   const message = bankText(xmlTag(raw, 'ResponseMessage'));
   const md = xmlTag(raw, 'MD');
