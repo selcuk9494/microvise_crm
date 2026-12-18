@@ -424,17 +424,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         const Gap(12),
         Expanded(
           child: _erpSheet(
+            rowHeight: 52,
             columns: const [
-              _ErpColumn('Fatura No', 148),
-              _ErpColumn('Cari', 220, flex: 1),
-              _ErpColumn('Fatura Tarihi', 118),
-              _ErpColumn('Açıklama', 180, flex: 1),
-              _ErpColumn('Para Birimi', 96),
-              _ErpColumn('Toplam', 112, end: true),
-              _ErpColumn('Kalan', 176, end: true),
-              _ErpColumn('Durum', 108),
-              _ErpColumn('E-fatura', 128),
-              _ErpColumn('İşlem', 168),
+              _ErpColumn('Fatura No', 124),
+              _ErpColumn('Cari', 168, flex: 2),
+              _ErpColumn('Tarih', 92),
+              _ErpColumn('Açıklama', 140, flex: 2),
+              _ErpColumn('Toplam', 124, end: true),
+              _ErpColumn('Kalan', 124, end: true),
+              _ErpColumn('Durum', 76),
+              _ErpColumn('E-fatura', 92),
+              _ErpColumn('İşlem', 124),
             ],
             rows: [
               for (final invoice in slice) _invoiceCells(invoice, money),
@@ -592,7 +592,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final status = (invoice['status'] ?? '').toString();
     final passive = invoice['is_active'] == false;
     final hasPdf = _hasPdf(invoice);
-    final official = (invoice['external_invoice_number'] ?? '').toString().trim();
     final when = _invoiceDate(invoice);
     final canPay = open > 0.009;
     final description = (invoice['description'] ?? '').toString().trim();
@@ -600,25 +599,23 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final rate = double.tryParse('${invoice['exchange_rate']}') ?? 1;
     final openAmount = open < 0 ? 0.0 : open;
     return [
-      _erpTd((invoice['invoice_number'] ?? '—').toString(), strong: true),
-      _erpTd((invoice['customer_name'] ?? '—').toString()),
-      _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
-      _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary),
-      _erpTd(currency, color: _Erp.secondary),
-      _erpTd(_invoiceMoney(total, currency), strong: true, end: true),
       _erpTd(
-        _invoiceOpenLabel(openAmount, currency, rate),
+        (invoice['invoice_number'] ?? '—').toString(),
         strong: true,
-        end: true,
-        color: open > 0.009 ? _Erp.warningText : _Erp.successText,
+        color: _Erp.primary,
       ),
+      _erpTd((invoice['customer_name'] ?? '—').toString(), lines: 2),
+      _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
+      _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary, lines: 2),
+      _moneyCell(total, currency),
+      _moneyCell(openAmount, currency, open: true, rate: rate),
       _erpBadge(
         passive ? 'Pasif' : _invoiceStatus(status),
         passive ? 'neutral' : _invoiceToneName(status),
       ),
       hasPdf
-          ? _erpBadge(official.isEmpty ? 'E-fatura' : 'E-fatura · $official', 'success')
-          : _erpTd('Yok', color: _Erp.muted),
+          ? _erpBadge('E-fatura', 'success')
+          : _erpBadge('Yok', 'neutral'),
       Row(
         children: [
           if (!passive) _paymentLink('Düzenle', () => _openEditInvoice('${invoice['id']}')),
@@ -666,19 +663,74 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     ];
   }
 
-  String _invoiceMoney(double amount, String currency) {
-    final text = NumberFormat('#,##0.00', 'tr_TR').format(amount);
+  Widget _moneyCell(
+    double amount,
+    String currency, {
+    bool open = false,
+    double rate = 1,
+  }) {
     final code = currency.toUpperCase();
-    if (code == 'TRY' || code == 'TL') return '$text ₺';
-    return '$text $code';
-  }
-
-  String _invoiceOpenLabel(double open, String currency, double rate) {
-    final label = _invoiceMoney(open, currency);
-    final code = currency.toUpperCase();
-    if ((code == 'TRY' || code == 'TL') || rate <= 1 || open <= 0) return label;
-    final tl = NumberFormat('#,##0.00', 'tr_TR').format(open * rate);
-    return '$label · $tl ₺';
+    final fx = code != 'TRY' && code != 'TL';
+    final number = NumberFormat('#,##0.00', 'tr_TR').format(amount);
+    final currencyColor = switch (code) {
+      'USD' => const Color(0xFFB45309),
+      'EUR' => const Color(0xFF1D4ED8),
+      'GBP' => const Color(0xFF047857),
+      _ => _Erp.secondary,
+    };
+    final amountColor = open
+        ? (amount > 0.009 ? _Erp.warningText : _Erp.successText)
+        : _Erp.text;
+    final main = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: number,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: amountColor,
+              height: 1.15,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          TextSpan(
+            text: fx ? ' $code' : ' ₺',
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: currencyColor,
+              height: 1.15,
+            ),
+          ),
+        ],
+      ),
+      textAlign: TextAlign.end,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    if (!open || !fx || rate <= 1 || amount <= 0) return main;
+    final tl = NumberFormat('#,##0', 'tr_TR').format(amount * rate);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        main,
+        Text(
+          '$tl ₺',
+          textAlign: TextAlign.end,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.inter(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: _Erp.primary,
+            height: 1.15,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
   }
 
   String _invoiceStatus(String status) {
@@ -1111,17 +1163,19 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     bool strong = false,
     bool end = false,
     Color? color,
+    int lines = 1,
   }) {
     return Text(
       text,
       textAlign: end ? TextAlign.end : TextAlign.start,
-      maxLines: 1,
+      maxLines: lines,
       overflow: TextOverflow.ellipsis,
       style: GoogleFonts.inter(
         fontSize: 13,
-        fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+        fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
         color: color ?? _Erp.text,
-        height: 1.2,
+        height: 1.25,
+        letterSpacing: -0.1,
       ),
     );
   }
@@ -1132,6 +1186,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     required String emptyTitle,
     required String emptyDescription,
     required Widget pager,
+    double rowHeight = 44,
   }) {
     return DecoratedBox(
       decoration: _erpPanel(),
@@ -1142,10 +1197,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               builder: (context, constraints) {
                 final base = columns.fold<double>(0, (sum, column) => sum + column.width);
                 final available = constraints.maxWidth;
-                final scale = base > available && available > 0 ? available / base : 1.0;
-                final extra = scale < 1
-                    ? 0.0
-                    : (available - base).clamp(0, 4000).toDouble();
+                final scale = 1.0;
+                final extra = available > base ? (available - base).clamp(0, 4000).toDouble() : 0.0;
                 final flexSum = columns.fold<int>(0, (sum, column) => sum + column.flex);
                 final widths = [
                   for (final column in columns)
@@ -1155,14 +1208,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
-                    height: 36,
+                    height: header ? 36 : rowHeight,
                     child: Row(
                       children: [
                         for (var i = 0; i < columns.length; i++)
                           SizedBox(
                             width: widths[i],
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
                               child: Align(
                                 alignment: columns[i].end
                                     ? Alignment.centerRight
@@ -1176,9 +1229,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                             ? TextAlign.end
                                             : TextAlign.start,
                                         style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: _Erp.secondary,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.2,
+                                          color: _Erp.muted,
                                         ),
                                       )
                                     : cells[i],
@@ -1216,7 +1270,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                   itemBuilder: (context, index) {
                                     return DecoratedBox(
                                       decoration: BoxDecoration(
-                                        color: _Erp.surface,
+                                        color: index.isEven
+                                            ? const Color(0xFFF3F7FF)
+                                            : _Erp.surface,
                                         border: const Border(
                                           bottom: BorderSide(color: _Erp.divider),
                                         ),
