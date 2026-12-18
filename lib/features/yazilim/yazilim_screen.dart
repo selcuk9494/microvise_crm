@@ -958,9 +958,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'GBP' => const Color(0xFF047857),
       _ => _Erp.secondary,
     };
-    final amountColor = open
-        ? (amount > 0.009 ? _Erp.warningText : _Erp.successText)
-        : _Erp.text;
+    final amountColor = open && amount <= 0.009 ? _Erp.successText : _Erp.text;
     final main = Text.rich(
       TextSpan(
         children: [
