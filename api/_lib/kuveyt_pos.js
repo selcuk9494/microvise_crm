@@ -13,9 +13,9 @@ const LIVE_PAY_URL =
 const LIVE_PROVISION_URL =
   'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelProvisionGate';
 const TEST_REVERSAL_URL =
-  'https://boatest.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc';
+  'https://boatest.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc/Basic';
 const LIVE_REVERSAL_URL =
-  'https://boa.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc';
+  'https://boa.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc/Basic';
 
 function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
@@ -443,21 +443,27 @@ async function postBank(url, body, headers) {
   return response.text();
 }
 
+function reversalLooksUseful(xml) {
+  const result = reversalResult(xml);
+  return Boolean(result.code || result.message || /Envelope|Fault/i.test(String(xml || '')));
+}
+
 async function postReversal(config, kind, soap) {
   const headers = {
     'Content-Type': 'text/xml; charset=UTF-8',
     SOAPAction: reversalSoapAction(kind),
   };
-  const primary = config.reversalUrl;
+  const basic = String(config.reversalUrl || '').replace(/\/$/, '');
+  const withBasic = basic.endsWith('/Basic') ? basic : `${basic}/Basic`;
+  const plain = withBasic.replace(/\/Basic$/, '');
+  const first = await postBank(withBasic, soap, headers);
+  if (reversalLooksUseful(first)) return first;
   try {
-    return await postBank(primary, soap, headers);
+    const second = await postBank(plain, soap, headers);
+    return reversalLooksUseful(second) ? second : first || second;
   } catch (error) {
-    const basic = `${primary}/Basic`;
-    try {
-      return await postBank(basic, soap, headers);
-    } catch (_) {
-      throw error;
-    }
+    if (first) return first;
+    throw error;
   }
 }
 

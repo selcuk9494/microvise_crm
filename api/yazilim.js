@@ -1405,11 +1405,13 @@ async function handleCrm(req, res) {
         }
         return badRequest(req, res, 'İptal bankaya ulaşmadı. Ofis bilgisayarı açık olmalı.');
       }
+      const stored = redactBankXml(raw) || '(bos yanit)';
       await query(
         `update public.yazilim_pos_payments set reversal_xml = $2 where id = $1`,
-        [payment.id, redactBankXml(raw)],
+        [payment.id, stored],
       );
       last = reversalResult(raw);
+      if (!last.message && !last.code) last.message = 'Banka iptal yanıtı boş geldi.';
       if (last.ok || /daha önce iptal/i.test(last.message || '')) break;
       if (kind === 'SaleReversal' && /gün sonu|iade|iptal edilemez|batch/i.test(last.message || '')) {
         continue;
