@@ -944,17 +944,8 @@ async function handleCrm(req, res) {
     let status = 0;
     let bodyText = '';
     try {
-      const response = await fetch(config.payUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-          'Content-Type': 'application/xml',
-          'Content-Length': Buffer.byteLength(xml).toString(),
-        },
-        body: xml,
-      });
-      status = response.status;
-      bodyText = await response.text();
+      bodyText = await postXml(config.payUrl, xml);
+      status = 200;
     } catch (error) {
       return ok(req, res, {
         ok: false,

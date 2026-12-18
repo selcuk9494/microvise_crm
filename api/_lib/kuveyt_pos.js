@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const https = require('https');
 
 // Kuveyt Türk 3D Model. Mevcut Microvise Innovation sanal POS'undan ayrıdır.
 // Hash: base64(sha1(raw)). PHP örneğindeki ikinci sha1 argümanı ham çıktı içindir.
@@ -273,9 +274,54 @@ function buildProvisionXml({ config, amountMinor, merchantOrderId, currency, md 
   );
 }
 
+function postXmlViaRelay(relayUrl, token, url, xml) {
+  const relay = new URL(relayUrl);
+  const body = Buffer.from(xml, 'utf8');
+  const ca = String(process.env.KUVEYT_RELAY_CA || '').trim();
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        protocol: relay.protocol,
+        hostname: relay.hostname,
+        port: relay.port || 443,
+        path: `${relay.pathname}${relay.search}`,
+        method: 'POST',
+        ca: ca || undefined,
+        servername: relay.hostname,
+        headers: {
+          'Content-Type': 'application/xml',
+          'Content-Length': body.length,
+          Authorization: `Bearer ${token}`,
+          'X-Kuveyt-Url': url,
+        },
+        timeout: 50000,
+      },
+      (res) => {
+        const parts = [];
+        res.on('data', (chunk) => parts.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(parts).toString('utf8');
+          if (res.statusCode !== 200) {
+            reject(new Error(`Ofis ileticisi yanıtı ${res.statusCode || 0}`));
+            return;
+          }
+          resolve(text);
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('Ofis ileticisi zaman aşımı')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 async function postXml(url, xml) {
+  const relay = String(process.env.KUVEYT_RELAY_URL || '').trim();
+  const token = String(process.env.KUVEYT_RELAY_TOKEN || '').trim();
+  if (relay && token) return postXmlViaRelay(relay, token, url, xml);
   const response = await fetch(url, {
     method: 'POST',
+    redirect: 'manual',
     headers: {
       'Content-Type': 'application/xml',
       'Content-Length': Buffer.byteLength(xml).toString(),
