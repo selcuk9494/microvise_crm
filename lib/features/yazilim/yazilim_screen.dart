@@ -426,6 +426,13 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         Expanded(
           child: _erpSheet(
             rowHeight: 52,
+            headerColor: const Color(0xFFDCE7F8),
+            rowFills: [
+              for (var i = 0; i < slice.length; i++) _invoiceRowPaint(slice[i], i).fill,
+            ],
+            rowAccents: [
+              for (var i = 0; i < slice.length; i++) _invoiceRowPaint(slice[i], i).accent,
+            ],
             columns: const [
               _ErpColumn('Fatura No', 124),
               _ErpColumn('Cari', 168, flex: 2),
@@ -587,6 +594,82 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
+  ({Color fill, Color accent}) _invoiceRowPaint(
+    Map<String, dynamic> invoice,
+    int index,
+  ) {
+    final passive = invoice['is_active'] == false;
+    final status = (invoice['status'] ?? '').toString();
+    final accent = passive
+        ? const Color(0xFF94A3B8)
+        : switch (status) {
+            'paid' => const Color(0xFF16A34A),
+            'partial' => const Color(0xFF2563EB),
+            'cancelled' => const Color(0xFFDC2626),
+            'draft' => const Color(0xFF7C3AED),
+            _ => const Color(0xFFF59E0B),
+          };
+    return (
+      fill: index.isEven ? const Color(0xFFDCE7F8) : const Color(0xFFF4F7FB),
+      accent: accent,
+    );
+  }
+
+  Widget _customerCell(String name) {
+    final trimmed = name.trim();
+    final letter = trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase();
+    const hues = <Color>[
+      Color(0xFF2563EB),
+      Color(0xFF7C3AED),
+      Color(0xFF0D9488),
+      Color(0xFFDB2777),
+      Color(0xFFD97706),
+      Color(0xFF16A34A),
+    ];
+    var hash = 0;
+    for (final code in trimmed.codeUnits) {
+      hash = (hash + code) % hues.length;
+    }
+    final hue = hues[hash];
+    return Row(
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: hue.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            letter,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: hue,
+              height: 1,
+            ),
+          ),
+        ),
+        const Gap(8),
+        Expanded(
+          child: Text(
+            trimmed.isEmpty ? '—' : trimmed,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: _Erp.text,
+              height: 1.2,
+              letterSpacing: -0.1,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   List<Widget> _invoiceCells(Map<String, dynamic> invoice, NumberFormat money) {
     final total = double.tryParse('${invoice['grand_total']}') ?? 0;
     final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
@@ -606,7 +689,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         strong: true,
         color: _Erp.primary,
       ),
-      _erpTd((invoice['customer_name'] ?? '—').toString(), lines: 2),
+      _customerCell((invoice['customer_name'] ?? '').toString()),
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
       _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary, lines: 2),
       _invoiceTagChip(invoice),
@@ -1365,6 +1448,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     required String emptyDescription,
     required Widget pager,
     double rowHeight = 44,
+    Color? headerColor,
+    List<Color>? rowFills,
+    List<Color>? rowAccents,
   }) {
     return DecoratedBox(
       decoration: _erpPanel(),
@@ -1410,7 +1496,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
                                           letterSpacing: 0.2,
-                                          color: _Erp.muted,
+                                          color: headerColor == null
+                                              ? _Erp.muted
+                                              : const Color(0xFF334155),
                                         ),
                                       )
                                     : cells[i],
@@ -1431,12 +1519,22 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                     child: Column(
                       children: [
                         DecoratedBox(
-                          decoration: const BoxDecoration(
-                            color: _Erp.mutedBg,
-                            borderRadius: BorderRadius.vertical(
+                          decoration: BoxDecoration(
+                            color: headerColor ?? _Erp.mutedBg,
+                            borderRadius: const BorderRadius.vertical(
                               top: Radius.circular(12),
                             ),
-                            border: Border(bottom: BorderSide(color: _Erp.divider)),
+                            border: Border(
+                              left: BorderSide(
+                                color: headerColor ?? Colors.transparent,
+                                width: rowAccents == null ? 0 : 3,
+                              ),
+                              bottom: BorderSide(
+                                color: headerColor == null
+                                    ? _Erp.divider
+                                    : const Color(0xFFC9D8EE),
+                              ),
+                            ),
                           ),
                           child: line(const [], header: true),
                         ),
@@ -1446,15 +1544,30 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                               : ListView.builder(
                                   itemCount: rows.length,
                                   itemBuilder: (context, index) {
-                                    return DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: index.isEven
-                                            ? const Color(0xFFF3F7FF)
-                                            : _Erp.surface,
-                                        border: const Border(
-                                          bottom: BorderSide(color: _Erp.divider),
+                                    final fill = rowFills != null &&
+                                            index < rowFills.length
+                                        ? rowFills[index]
+                                        : (index.isEven
+                                              ? const Color(0xFFF3F7FF)
+                                              : _Erp.surface);
+                                    final accent = rowAccents != null &&
+                                            index < rowAccents.length
+                                        ? rowAccents[index]
+                                        : null;
+                                    if (accent == null) {
+                                      return DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: fill,
+                                          border: const Border(
+                                            bottom: BorderSide(color: _Erp.divider),
+                                          ),
                                         ),
-                                      ),
+                                        child: line(rows[index], header: false),
+                                      );
+                                    }
+                                    return _ErpTintedRow(
+                                      fill: fill,
+                                      accent: accent,
                                       child: line(rows[index], header: false),
                                     );
                                   },
@@ -1997,6 +2110,46 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'awaiting_3d' => 'warning',
       _ => 'info',
     };
+  }
+}
+
+class _ErpTintedRow extends StatefulWidget {
+  const _ErpTintedRow({
+    required this.fill,
+    required this.accent,
+    required this.child,
+  });
+
+  final Color fill;
+  final Color accent;
+  final Widget child;
+
+  @override
+  State<_ErpTintedRow> createState() => _ErpTintedRowState();
+}
+
+class _ErpTintedRowState extends State<_ErpTintedRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = _hover
+        ? Color.alphaBlend(widget.accent.withValues(alpha: 0.12), widget.fill)
+        : widget.fill;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill,
+          border: Border(
+            left: BorderSide(color: widget.accent, width: 3),
+            bottom: const BorderSide(color: Color(0xFFD5E0EE)),
+          ),
+        ),
+        child: widget.child,
+      ),
+    );
   }
 }
 
