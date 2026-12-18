@@ -778,7 +778,7 @@ async function markPaid(payment, result) {
       result.message,
     ],
   );
-  if (!updated.rows.length) return;
+  if (!updated.rows.length) return { applied: false, closed: false };
   const fresh = await query(
     `select paid_amount, grand_total from public.yazilim_invoices where id = $1`,
     [payment.invoice_id],
@@ -795,6 +795,17 @@ async function markPaid(payment, result) {
     `,
     [payment.invoice_id, paid.toFixed(2), status],
   );
+  return { applied: true, closed: status === 'paid' };
+}
+
+function receiptPage(payment, closed) {
+  const currency = String(payment.currency || 'TRY').toUpperCase() === 'TRY' ? 'TL' : payment.currency;
+  const amount = moneyLabel(payment.amount_minor / 100, currency);
+  const number = escapeHtml(payment.invoice_number);
+  const sentence = closed
+    ? `${escapeHtml(amount)} tutarındaki ${number} numaralı fatura kapanmıştır.`
+    : `${escapeHtml(amount)} tutarındaki ${number} numaralı faturaya tahsilat işlenmiştir.`;
+  return htmlPage('Ödeme alındı', `<h1>Ödeme alındı</h1><p>${sentence}</p>`);
 }
 
 async function handleCallback(req, res, token, failed) {
@@ -804,7 +815,7 @@ async function handleCallback(req, res, token, failed) {
     return;
   }
   if (payment.status === 'paid') {
-    sendHtml(res, 200, htmlPage('Ödendi', '<h1>Ödeme zaten alınmış</h1>'));
+    sendHtml(res, 200, receiptPage(payment, payment.invoice_status === 'paid'));
     return;
   }
   const body = req.method === 'POST' ? await readBody(req) : {};
@@ -873,7 +884,7 @@ async function handleCallback(req, res, token, failed) {
     );
     return;
   }
-  await markPaid(payment, {
+  const paid = await markPaid(payment, {
     orderId: xmlTag(provision, 'OrderId'),
     provisionNumber: xmlTag(provision, 'ProvisionNumber'),
     rrn: xmlTag(provision, 'RRN'),
@@ -881,14 +892,7 @@ async function handleCallback(req, res, token, failed) {
     code: provisionCode,
     message: provisionMessage,
   });
-  sendHtml(
-    res,
-    200,
-    htmlPage(
-      'Ödeme alındı',
-      `<h1>Ödeme alındı</h1><p>${escapeHtml(payment.invoice_number)} tahsil edildi.</p>`,
-    ),
-  );
+  sendHtml(res, 200, receiptPage(payment, Boolean(paid && paid.closed)));
 }
 
 async function handleCrm(req, res) {
