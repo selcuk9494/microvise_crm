@@ -1424,32 +1424,52 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final amount = ((int.tryParse('${payment['amount_minor']}') ?? 0) / 100)
         .toStringAsFixed(2)
         .replaceAll('.', ',');
-    final accepted = await showDialog<bool>(
+    final passwordController = TextEditingController();
+    final password = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Ödemeyi iptal et'),
-        content: Text(
-          '${payment['invoice_number'] ?? 'Fatura'} için çekilen $amount TL karta geri gönderilir. Fatura yeniden açık olur.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${payment['invoice_number'] ?? 'Fatura'} için çekilen $amount TL karta geri gönderilir. Fatura yeniden açık olur.',
+            ),
+            const Gap(12),
+            TextField(
+              controller: passwordController,
+              obscureText: true,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Şifre'),
+              onSubmitted: (value) => Navigator.pop(context, value),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: const Text('Vazgeç'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, passwordController.text),
             child: const Text('İptal et'),
           ),
         ],
       ),
     );
-    if (accepted != true || !mounted) return;
+    passwordController.dispose();
+    if (password == null || !mounted) return;
     final api = ref.read(apiClientProvider);
     try {
       await api?.postJson(
         '/yazilim',
         queryParameters: {'action': 'refund_payment'},
-        body: {'paymentId': '${payment['id']}'},
+        body: {
+          'paymentId': '${payment['id']}',
+          'password': password,
+        },
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

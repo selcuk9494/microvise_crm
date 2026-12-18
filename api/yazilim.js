@@ -681,6 +681,13 @@ async function handlePublicPay(req, res, token) {
   sendHtml(res, 200, bankHtml || htmlPage('Banka yanıtı yok', '<h1>Kuveyt Türk yanıt vermedi</h1>'));
 }
 
+function refundPasswordOk(value) {
+  const given = Buffer.from(String(value || ''));
+  const expected = Buffer.from('9494');
+  if (given.length !== expected.length) return false;
+  return crypto.timingSafeEqual(given, expected);
+}
+
 function istanbulDay(value) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return '';
@@ -1351,6 +1358,7 @@ async function handleCrm(req, res) {
   if (action === 'refund_payment') {
     const paymentId = String(body.paymentId || body.id || '').trim();
     if (!paymentId) return badRequest(req, res, 'Ödeme kaydı yok.');
+    if (!refundPasswordOk(body.password)) return badRequest(req, res, 'Şifre yanlış.');
     const found = await query(
       `
         select p.*, i.grand_total, i.paid_amount, i.invoice_number
