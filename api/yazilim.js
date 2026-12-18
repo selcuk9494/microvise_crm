@@ -800,12 +800,49 @@ async function markPaid(payment, result) {
 
 function receiptPage(payment, closed) {
   const currency = String(payment.currency || 'TRY').toUpperCase() === 'TRY' ? 'TL' : payment.currency;
-  const amount = moneyLabel(payment.amount_minor / 100, currency);
+  const amount = escapeHtml(moneyLabel(payment.amount_minor / 100, currency));
   const number = escapeHtml(payment.invoice_number);
+  const customer = escapeHtml(payment.customer_name || '');
   const sentence = closed
-    ? `${escapeHtml(amount)} tutarındaki ${number} numaralı fatura kapanmıştır.`
-    : `${escapeHtml(amount)} tutarındaki ${number} numaralı faturaya tahsilat işlenmiştir.`;
-  return htmlPage('Ödeme alındı', `<h1>Ödeme alındı</h1><p>${sentence}</p>`);
+    ? `${amount} tutarındaki ${number} numaralı fatura kapanmıştır.`
+    : `${amount} tutarındaki ${number} numaralı faturaya tahsilat işlenmiştir.`;
+  const state = closed ? 'Fatura kapandı' : 'Tahsilat işlendi';
+  return `<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ödeme alındı</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;font-family:"Segoe UI",system-ui,sans-serif;background:#f4f6f9;color:#0f172a}
+    .card{width:min(440px,100%);background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 18px 40px rgba(15,23,42,.06);overflow:hidden}
+    .top{padding:28px 28px 22px;text-align:center}
+    .mark{width:56px;height:56px;margin:0 auto 16px;border-radius:50%;background:#ecfdf5;color:#059669;display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:22px;font-weight:650;letter-spacing:-.03em}
+    .who{margin:6px 0 0;color:#64748b;font-size:13px}
+    .amount{margin:18px 0 0;font-size:34px;font-weight:700;letter-spacing:-.04em}
+    .chip{display:inline-block;margin-top:10px;padding:4px 10px;border-radius:999px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:12px;font-weight:650}
+    .note{margin:0;padding:16px 28px 22px;border-top:1px solid #eef2f7;color:#334155;font-size:15px;line-height:1.5}
+    .foot{padding:0 28px 22px;color:#94a3b8;font-size:12px}
+  </style>
+</head>
+<body>
+  <article class="card">
+    <div class="top">
+      <div class="mark" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </div>
+      <h1>Ödeme alındı</h1>
+      ${customer ? `<p class="who">${customer}</p>` : ''}
+      <div class="amount">${amount}</div>
+      <div class="chip">${state} · ${number}</div>
+    </div>
+    <p class="note">${sentence}</p>
+    <div class="foot">Microvise Yazılım · Kuveyt Türk 3D Secure</div>
+  </article>
+</body>
+</html>`;
 }
 
 async function handleCallback(req, res, token, failed) {
