@@ -501,10 +501,22 @@ function invoiceAmountLabel(invoice) {
   return total;
 }
 
+function invoiceAmountHtml(invoice) {
+  const currency = invoiceCurrency(invoice);
+  const total = escapeHtml(moneyLabel(invoice.grand_total, currency === 'TRY' ? 'TL' : currency));
+  const rate = Number(invoice.exchange_rate || 0);
+  if (currency !== 'TRY' && rate > 1) {
+    const tl = escapeHtml(moneyLabel(roundMoney(Number(invoice.grand_total || 0) * rate), 'TL'));
+    return `${total}<br>${tl}`;
+  }
+  return total;
+}
+
 function invoiceContentText(invoice, items) {
   const lines = (items || []).map((item) => {
     const qty = Number(item.quantity || 0).toLocaleString('tr-TR');
-    return `- ${item.description || 'Kalem'} · ${qty} ${item.unit || ''} · ${moneyLabel(item.line_total, invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice))}`;
+    const note = String(item.notes || '').trim();
+    return `- ${item.description || 'Kalem'}${note ? ` (${note})` : ''} · ${qty} ${item.unit || ''} · ${moneyLabel(item.line_total, invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice))}`;
   });
   return [
     `Fatura: ${invoice.invoice_number}`,
@@ -519,23 +531,28 @@ function invoiceContentText(invoice, items) {
 
 function invoiceContentHtml(invoice, items) {
   const currency = invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice);
+  const cell = 'padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;vertical-align:top;';
   const rows = (items || [])
-    .map(
-      (item) => `<tr>
-        <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#0f172a;">${escapeHtml(item.description || 'Kalem')}</td>
-        <td align="right" style="padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#475569;white-space:nowrap;">${escapeHtml(Number(item.quantity || 0).toLocaleString('tr-TR'))} ${escapeHtml(item.unit || '')}</td>
-        <td align="right" style="padding:8px 0 8px 12px;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;font-weight:700;color:#0f172a;white-space:nowrap;">${escapeHtml(moneyLabel(item.line_total, currency))}</td>
-      </tr>`,
-    )
+    .map((item) => {
+      const note = String(item.notes || '').trim();
+      return `<tr>
+        <td style="${cell}font-size:13px;color:#0f172a;word-break:break-word;">
+          <div>${escapeHtml(item.description || 'Kalem')}</div>
+          ${note ? `<div style="margin-top:2px;font-size:12px;line-height:1.35;color:#64748b;word-break:break-word;">${escapeHtml(note)}</div>` : ''}
+        </td>
+        <td width="78" align="right" style="${cell}width:78px;font-size:12px;color:#475569;">${escapeHtml(Number(item.quantity || 0).toLocaleString('tr-TR'))} ${escapeHtml(item.unit || '')}</td>
+        <td width="92" align="right" style="${cell}width:92px;padding-left:8px;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(moneyLabel(item.line_total, currency))}</td>
+      </tr>`;
+    })
     .join('');
   return `<tr>
       <td style="padding:4px 24px 8px;">
         <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#64748b;margin-bottom:6px;">Fatura içeriği</div>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;">
           ${rows || `<tr><td style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#475569;">${escapeHtml(invoice.description || 'Fatura')}</td></tr>`}
           <tr>
-            <td colspan="2" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#64748b;">Toplam</td>
-            <td align="right" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:15px;font-weight:800;color:#0f172a;">${escapeHtml(invoiceAmountLabel(invoice))}</td>
+            <td style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#64748b;vertical-align:top;">Toplam</td>
+            <td colspan="2" align="right" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.3;font-weight:800;color:#0f172a;">${invoiceAmountHtml(invoice)}</td>
           </tr>
         </table>
       </td>
