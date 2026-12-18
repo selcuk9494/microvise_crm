@@ -404,6 +404,25 @@ function moneyLabel(amount, currency) {
   return `${value.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || 'TRY'}`;
 }
 
+const PAYMENT_ACCOUNT = {
+  name: 'MİCROVİSE YAZILIM VE DIŞ TİCARET LİMİTED ŞİRKETİ',
+  tl: 'TR87 0001 2001 5490 0010 1013 89',
+  usd: 'TR35 0001 2001 5490 0053 1002 91',
+};
+
+function paymentMailText({ customerName, invoiceNumber, amountLabel, url }) {
+  return (
+    `Merhaba ${customerName},\n\n` +
+    `${invoiceNumber} e-faturanız ektedir.\n` +
+    `Tutar: ${amountLabel}\n` +
+    `Güvenli ödeme: ${url}\n\n` +
+    `Hesaba ödeme yapmak isterseniz:\n` +
+    `${PAYMENT_ACCOUNT.name}\n` +
+    `Halk Bank TL: ${PAYMENT_ACCOUNT.tl}\n` +
+    `Halk Bank USD: ${PAYMENT_ACCOUNT.usd}\n`
+  );
+}
+
 function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
   const name = escapeHtml(customerName);
   const number = escapeHtml(invoiceNumber);
@@ -446,6 +465,24 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
           <tr>
             <td align="center" style="padding:18px 24px 8px;">
               <a href="${href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;">Güvenli öde</a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 24px 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.5;color:#0f172a;">
+              Hesaba ödeme yapmak isterseniz:
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:8px 24px 4px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
+                <tr>
+                  <td style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.55;color:#0f172a;">
+                    <div style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.name)}</div>
+                    <div style="margin-top:8px;">Halk Bank TL<br><span style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.tl)}</span></div>
+                    <div style="margin-top:8px;">Halk Bank USD<br><span style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.usd)}</span></div>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
@@ -1289,11 +1326,12 @@ async function handleCrm(req, res) {
     await sendEmail({
       to: row.customer_email,
       subject: `Ödeme hatırlatması · ${official}`,
-      text:
-        `Merhaba ${row.customer_name},\n\n` +
-        `${official} e-faturanız ektedir.\n` +
-        `Tutar: ${amountLabel}\n` +
-        `Güvenli ödeme: ${url}\n`,
+      text: paymentMailText({
+        customerName: row.customer_name,
+        invoiceNumber: official,
+        amountLabel,
+        url,
+      }),
       html: paymentMailHtml({
         customerName: row.customer_name,
         invoiceNumber: official,
@@ -1337,11 +1375,12 @@ async function handleCrm(req, res) {
     await sendEmail({
       to: invoice.customer_email,
       subject: `Microvise Yazılım ödeme · ${official}`,
-      text:
-        `Merhaba ${invoice.customer_name},\n\n` +
-        `${official} e-faturanız ektedir.\n` +
-        `Tutar: ${amountLabel}\n` +
-        `Güvenli ödeme: ${linked.url}\n`,
+      text: paymentMailText({
+        customerName: invoice.customer_name,
+        invoiceNumber: official,
+        amountLabel,
+        url: linked.url,
+      }),
       html: paymentMailHtml({
         customerName: invoice.customer_name,
         invoiceNumber: official,
