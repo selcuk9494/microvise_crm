@@ -560,14 +560,53 @@ function invoiceContentHtml(invoice, items) {
 function mailIntro({ paid, attached }) {
   if (paid && attached) return 'Ödemeniz alınmıştır. E-faturanız bu iletinin ekinde.';
   if (paid) return 'Ödemeniz alınmıştır. Fatura içeriği aşağıdadır.';
-  if (attached) return 'E-faturanız bu iletinin ekinde. Fatura içeriği aşağıdadır.';
+  if (attached) return 'E-faturanız ektedir. Ödeme için son tarih aşağıdadır.';
   return 'Fatura içeriği aşağıdadır. E-fatura, ödeme alındıktan sonra ayrıca gönderilir.';
 }
 
+function paymentDueLabel() {
+  const today = istanbulDay(new Date());
+  const [year, month, day] = today.split('-').map(Number);
+  const due = new Date(Date.UTC(year, month - 1, day + 7));
+  return due.toLocaleDateString('tr-TR', {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+function paymentNoticeText(due) {
+  return (
+    `Bu ileti otomatik olarak hazırlanmıştır.\n` +
+    `Son ödeme tarihi: ${due}\n` +
+    `Bu tarihe kadar ödeme alınmazsa faturaya bağlı hizmet aksar.\n`
+  );
+}
+
+function paymentNoticeHtml(due) {
+  const date = escapeHtml(due);
+  return `<tr>
+    <td style="padding:8px 20px 2px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;">
+        <tr>
+          <td style="padding:12px 14px;font-family:Segoe UI,Arial,sans-serif;">
+            <div style="font-size:12px;font-weight:700;color:#92400e;">Son ödeme tarihi</div>
+            <div style="margin-top:2px;font-size:18px;font-weight:800;color:#92400e;">${date}</div>
+            <div style="margin-top:8px;font-size:13px;line-height:1.45;color:#78350f;">Bu ileti otomatik olarak hazırlanmıştır. Belirtilen tarihe kadar ödeme alınmazsa faturaya bağlı hizmet aksar.</div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>`;
+}
+
 function paymentMailText({ customerName, invoiceNumber, amountLabel, url, intro, content }) {
+  const due = url ? paymentDueLabel() : '';
   return (
     `Merhaba ${customerName},\n\n` +
     `${intro}\n` +
+    (due ? `${paymentNoticeText(due)}\n` : '') +
     `${invoiceNumber}\n` +
     `${content}\n` +
     `Tutar: ${amountLabel}\n` +
@@ -587,6 +626,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
   const amount = escapeHtml(amountLabel);
   const href = escapeHtml(url || '');
   const lead = escapeHtml(intro || '');
+  const notice = url ? paymentNoticeHtml(paymentDueLabel()) : '';
   return `<!doctype html>
 <html lang="tr">
 <head><meta charset="utf-8"></head>
@@ -606,6 +646,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
               Merhaba ${name},<br>${lead}
             </td>
           </tr>
+          ${notice}
           <tr>
             <td style="padding:8px 20px 4px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
