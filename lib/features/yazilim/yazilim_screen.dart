@@ -433,7 +433,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Toplam', 112, end: true),
               _ErpColumn('Kalan', 176, end: true),
               _ErpColumn('Durum', 108),
-              _ErpColumn('E-fatura', 140),
+              _ErpColumn('E-fatura', 128),
               _ErpColumn('İşlem', 168),
             ],
             rows: [
@@ -617,8 +617,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         passive ? 'neutral' : _invoiceToneName(status),
       ),
       hasPdf
-          ? _erpBadge(official.isEmpty ? 'Var' : official, 'success')
-          : _erpTd('—', color: _Erp.muted),
+          ? _erpBadge(official.isEmpty ? 'E-fatura' : 'E-fatura · $official', 'success')
+          : _erpTd('Yok', color: _Erp.muted),
       Row(
         children: [
           if (!passive) _paymentLink('Düzenle', () => _openEditInvoice('${invoice['id']}')),
@@ -639,7 +639,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 case 'link':
                   if (canPay) _createLink('${invoice['id']}');
                 case 'mail':
-                  if (canPay) _sendMail('${invoice['id']}');
+                  if (!passive) _sendMail('${invoice['id']}');
                 case 'passive':
                   _setInvoiceActive(invoice, false);
               }
@@ -654,7 +654,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               ),
               PopupMenuItem(
                 value: 'mail',
-                enabled: canPay,
+                enabled: !passive,
                 child: const Text('Mail'),
               ),
               if (!passive)
@@ -1722,14 +1722,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       );
       if (!mounted) return;
       final emailed = (data?['emailed'] ?? '').toString();
+      final attached = data?['attached'] == true;
+      final paid = data?['paid'] == true;
+      final message = paid
+          ? (attached
+              ? 'Ödeme alındı. E-fatura $emailed adresine gönderildi.'
+              : 'Ödeme alındı. Fatura içeriği $emailed adresine gönderildi.')
+          : (attached
+              ? 'Fatura içeriği, ödeme linki ve e-fatura $emailed adresine gönderildi.'
+              : 'Fatura içeriği ve ödeme linki $emailed adresine gönderildi.');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            emailed.isEmpty
-                ? 'Ödeme maili gönderildi.'
-                : 'Ödeme linki ve e-fatura $emailed adresine gönderildi.',
-          ),
-        ),
+        SnackBar(content: Text(emailed.isEmpty ? 'Mail gönderildi.' : message)),
       );
       await _load();
     } catch (error) {

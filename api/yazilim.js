@@ -484,26 +484,97 @@ const PAYMENT_ACCOUNT = {
   usd: 'TR35 0001 2001 5490 0053 1002 91',
 };
 
-function paymentMailText({ customerName, invoiceNumber, amountLabel, url }) {
+function invoiceDateLabel(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).slice(0, 10);
+  return date.toLocaleDateString('tr-TR');
+}
+
+function invoiceAmountLabel(invoice) {
+  const currency = invoiceCurrency(invoice);
+  const total = moneyLabel(invoice.grand_total, currency === 'TRY' ? 'TL' : currency);
+  const rate = Number(invoice.exchange_rate || 0);
+  if (currency !== 'TRY' && rate > 1) {
+    return `${total} · ${moneyLabel(roundMoney(Number(invoice.grand_total || 0) * rate), 'TL')}`;
+  }
+  return total;
+}
+
+function invoiceContentText(invoice, items) {
+  const lines = (items || []).map((item) => {
+    const qty = Number(item.quantity || 0).toLocaleString('tr-TR');
+    return `- ${item.description || 'Kalem'} · ${qty} ${item.unit || ''} · ${moneyLabel(item.line_total, invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice))}`;
+  });
+  return [
+    `Fatura: ${invoice.invoice_number}`,
+    invoice.invoice_date ? `Tarih: ${invoiceDateLabel(invoice.invoice_date)}` : '',
+    invoice.description ? `Açıklama: ${invoice.description}` : '',
+    ...lines,
+    `Toplam: ${invoiceAmountLabel(invoice)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function invoiceContentHtml(invoice, items) {
+  const currency = invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice);
+  const rows = (items || [])
+    .map(
+      (item) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#0f172a;">${escapeHtml(item.description || 'Kalem')}</td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#475569;white-space:nowrap;">${escapeHtml(Number(item.quantity || 0).toLocaleString('tr-TR'))} ${escapeHtml(item.unit || '')}</td>
+        <td align="right" style="padding:8px 0 8px 12px;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;font-weight:700;color:#0f172a;white-space:nowrap;">${escapeHtml(moneyLabel(item.line_total, currency))}</td>
+      </tr>`,
+    )
+    .join('');
+  return `<tr>
+      <td style="padding:4px 24px 8px;">
+        <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#64748b;margin-bottom:6px;">Fatura içeriği</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          ${rows || `<tr><td style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#475569;">${escapeHtml(invoice.description || 'Fatura')}</td></tr>`}
+          <tr>
+            <td colspan="2" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#64748b;">Toplam</td>
+            <td align="right" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:15px;font-weight:800;color:#0f172a;">${escapeHtml(invoiceAmountLabel(invoice))}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>`;
+}
+
+function mailIntro({ paid, attached }) {
+  if (paid && attached) return 'Ödemeniz alınmıştır. E-faturanız bu iletinin ekinde.';
+  if (paid) return 'Ödemeniz alınmıştır. Fatura içeriği aşağıdadır.';
+  if (attached) return 'E-faturanız bu iletinin ekinde. Fatura içeriği aşağıdadır.';
+  return 'Fatura içeriği aşağıdadır. E-fatura, ödeme alındıktan sonra ayrıca gönderilir.';
+}
+
+function paymentMailText({ customerName, invoiceNumber, amountLabel, url, intro, content }) {
   return (
     `Merhaba ${customerName},\n\n` +
-    `${invoiceNumber} e-faturanız ektedir.\n` +
+    `${intro}\n` +
+    `${invoiceNumber}\n` +
+    `${content}\n` +
     `Tutar: ${amountLabel}\n` +
-    `Güvenli ödeme: ${url}\n\n` +
-    `Hesaba ödeme yapmak isterseniz:\n` +
-    `${PAYMENT_ACCOUNT.name}\n` +
-    `Halk Bank TL: ${PAYMENT_ACCOUNT.tl}\n` +
-    `Halk Bank USD: ${PAYMENT_ACCOUNT.usd}\n`
+    (url ? `Güvenli ödeme: ${url}\n\n` : '\n') +
+    (url
+      ? `Hesaba ödeme yapmak isterseniz:\n` +
+        `${PAYMENT_ACCOUNT.name}\n` +
+        `Halk Bank TL: ${PAYMENT_ACCOUNT.tl}\n` +
+        `Halk Bank USD: ${PAYMENT_ACCOUNT.usd}\n`
+      : '')
   );
 }
 
-function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
+function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro, contentHtml, paid }) {
   const name = escapeHtml(customerName);
   const number = escapeHtml(invoiceNumber);
   const amount = escapeHtml(amountLabel);
-  const href = escapeHtml(url);
+  const href = escapeHtml(url || '');
+  const lead = escapeHtml(intro || '');
   return `<!doctype html>
 <html lang="tr">
+<head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;background:#eef3f9;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f9;padding:28px 12px;">
     <tr>
@@ -512,12 +583,12 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
           <tr>
             <td style="background:#1d4ed8;padding:18px 24px;">
               <div style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.35;font-weight:700;color:#dbeafe;">MİCROVİSE YAZILIM VE DIŞ TİCARET LİMİTED ŞİRKETİ</div>
-              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">Ödeme</div>
+              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">${paid ? 'Ödeme alındı' : 'Ödeme'}</div>
             </td>
           </tr>
           <tr>
             <td style="padding:22px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5;color:#0f172a;">
-              Merhaba ${name},<br>e-faturanız bu iletinin ekinde.
+              Merhaba ${name},<br>${lead}
             </td>
           </tr>
           <tr>
@@ -530,13 +601,16 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
                   </td>
                   <td align="right" style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;">
                     <div style="font-size:12px;color:#64748b;">Tutar</div>
-                    <div style="font-size:20px;font-weight:800;color:#1d4ed8;margin-top:2px;">${amount}</div>
+                    <div style="font-size:18px;font-weight:800;color:#1d4ed8;margin-top:2px;line-height:1.25;">${amount.replace(' · ', '<br>')}</div>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
-          <tr>
+          ${contentHtml || ''}
+          ${
+            url
+              ? `<tr>
             <td align="center" style="padding:18px 24px 6px;">
               <a href="${href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;">Güvenli öde</a>
             </td>
@@ -545,8 +619,12 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
             <td align="center" style="padding:10px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:0.04em;color:#94a3b8;">
               veya hesaba yatırın
             </td>
-          </tr>
-          <tr>
+          </tr>`
+              : ''
+          }
+          ${
+            url
+              ? `<tr>
             <td style="padding:0 24px 8px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
                 <tr>
@@ -569,10 +647,12 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
                 </tr>
               </table>
             </td>
-          </tr>
+          </tr>`
+              : ''
+          }
           <tr>
             <td style="padding:8px 24px 22px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.45;color:#64748b;">
-              Kartla ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>
+              ${url ? 'Kartla ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>' : ''}
               crm.microvise.net
             </td>
           </tr>
@@ -1692,7 +1772,7 @@ async function handleCrm(req, res) {
     if (!paymentId) return badRequest(req, res, 'Ödeme kaydı yok.');
     const found = await query(
       `
-        select p.id, p.token, p.status, p.amount_minor, p.currency,
+        select p.id, p.invoice_id, p.token, p.status, p.amount_minor, p.currency,
                p.fx_amount, p.fx_currency,
                i.customer_name, i.customer_email, i.invoice_number,
                i.currency as invoice_currency, i.exchange_rate as invoice_exchange_rate,
@@ -1716,14 +1796,26 @@ async function handleCrm(req, res) {
       return badRequest(req, res, 'Listeden çıkarılmış kayda hatırlatma gitmez.');
     }
     if (!row.customer_email) return badRequest(req, res, 'Faturada e-posta yok.');
-    if (!row.external_pdf) return badRequest(req, res, 'Önce e-faturayı yükleyin.');
-    const pdf = pdfBuffer(row.external_pdf);
+    const detail = await loadYazilimInvoiceDetail(row.invoice_id);
+    if (!detail) return badRequest(req, res, 'Fatura bulunamadı.');
+    const attached = Boolean(row.external_pdf);
     const official = String(row.external_invoice_number || row.invoice_number);
-    const filename = String(row.external_pdf_name || `efatura-${official}.pdf`)
-      .replace(/[^\w.\-]+/g, '_')
-      .slice(0, 80);
     const amountLabel = chargeLabel(row);
     const url = `${publicBaseUrl(req)}/y/${row.token}`;
+    const intro = mailIntro({ paid: false, attached });
+    const content = invoiceContentText(detail, detail.yazilim_invoice_items);
+    const attachments = [];
+    if (attached) {
+      const pdf = pdfBuffer(row.external_pdf);
+      const filename = String(row.external_pdf_name || `efatura-${official}.pdf`)
+        .replace(/[^\w.\-]+/g, '_')
+        .slice(0, 80);
+      attachments.push({
+        filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
+        content: pdf.toString('base64'),
+        contentType: 'application/pdf',
+      });
+    }
     await sendEmail({
       to: row.customer_email,
       subject: `Ödeme hatırlatması · ${official}`,
@@ -1732,20 +1824,19 @@ async function handleCrm(req, res) {
         invoiceNumber: official,
         amountLabel,
         url,
+        intro,
+        content,
       }),
       html: paymentMailHtml({
         customerName: row.customer_name,
         invoiceNumber: official,
         amountLabel,
         url,
+        intro,
+        contentHtml: invoiceContentHtml(detail, detail.yazilim_invoice_items),
+        paid: false,
       }),
-      attachments: [
-        {
-          filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
-          content: pdf.toString('base64'),
-          contentType: 'application/pdf',
-        },
-      ],
+      attachments,
     });
     await query(
       `update public.yazilim_pos_payments set reminded_at = now() where id = $1`,
@@ -1754,49 +1845,75 @@ async function handleCrm(req, res) {
     return ok(req, res, { emailed: row.customer_email });
   }
   if (action === 'link' || action === 'mail') {
-    const invoice = await loadYazilimInvoice(String(body.invoiceId || '').trim(), action === 'mail');
+    const invoiceId = String(body.invoiceId || '').trim();
+    const invoice = await loadYazilimInvoice(invoiceId, action === 'mail');
     if (!invoice) return badRequest(req, res, 'Fatura bulunamadı.');
-    const linked = await ensurePaymentLink(req, invoice);
-    if (linked.error) return badRequest(req, res, linked.error);
+    const remaining = Number(invoice.grand_total || 0) - Number(invoice.paid_amount || 0);
+    const paid = remaining <= 0.009 || String(invoice.status || '') === 'paid';
     if (action === 'link') {
+      const linked = await ensurePaymentLink(req, invoice);
+      if (linked.error) return badRequest(req, res, linked.error);
       return ok(req, res, { payment: linked.payment, url: linked.url });
     }
     if (!invoice.customer_email) {
       return badRequest(req, res, 'Faturada e-posta yok.');
     }
-    if (!invoice.external_pdf) {
-      return badRequest(req, res, 'Önce Kıbrıs e-faturasının PDF’ini yükleyin.');
+    const detail = await loadYazilimInvoiceDetail(invoice.id);
+    if (!detail) return badRequest(req, res, 'Fatura bulunamadı.');
+    let url = '';
+    let amountLabel = invoiceAmountLabel(invoice);
+    if (!paid) {
+      const linked = await ensurePaymentLink(req, invoice);
+      if (linked.error) return badRequest(req, res, linked.error);
+      url = linked.url;
+      amountLabel = chargeLabel(linked.payment);
     }
-    const pdf = pdfBuffer(invoice.external_pdf);
+    const attached = Boolean(invoice.external_pdf);
     const official = String(invoice.external_invoice_number || invoice.invoice_number);
-    const filename = String(invoice.external_pdf_name || `efatura-${official}.pdf`)
-      .replace(/[^\w.\-]+/g, '_')
-      .slice(0, 80);
-    const amountLabel = chargeLabel(linked.payment);
+    const intro = mailIntro({ paid, attached });
+    const content = invoiceContentText(detail, detail.yazilim_invoice_items);
+    const attachments = [];
+    if (attached) {
+      const pdf = pdfBuffer(invoice.external_pdf);
+      const filename = String(invoice.external_pdf_name || `efatura-${official}.pdf`)
+        .replace(/[^\w.\-]+/g, '_')
+        .slice(0, 80);
+      attachments.push({
+        filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
+        content: pdf.toString('base64'),
+        contentType: 'application/pdf',
+      });
+    }
     await sendEmail({
       to: invoice.customer_email,
-      subject: `Microvise Yazılım ödeme · ${official}`,
+      subject: paid
+        ? `Microvise Yazılım · ödeme alındı · ${official}`
+        : `Microvise Yazılım ödeme · ${official}`,
       text: paymentMailText({
         customerName: invoice.customer_name,
         invoiceNumber: official,
         amountLabel,
-        url: linked.url,
+        url,
+        intro,
+        content,
       }),
       html: paymentMailHtml({
         customerName: invoice.customer_name,
         invoiceNumber: official,
         amountLabel,
-        url: linked.url,
+        url,
+        intro,
+        contentHtml: invoiceContentHtml(detail, detail.yazilim_invoice_items),
+        paid,
       }),
-      attachments: [
-        {
-          filename: filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`,
-          content: pdf.toString('base64'),
-          contentType: 'application/pdf',
-        },
-      ],
+      attachments,
     });
-    return ok(req, res, { url: linked.url, emailed: invoice.customer_email });
+    return ok(req, res, {
+      url,
+      emailed: invoice.customer_email,
+      attached,
+      paid,
+    });
   }
   if (action === 'upload') {
     const invoiceId = String(body.invoiceId || '').trim();
