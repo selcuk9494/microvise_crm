@@ -609,9 +609,28 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             'draft' => const Color(0xFF7C3AED),
             _ => const Color(0xFFF59E0B),
           };
-    return (
-      fill: index.isEven ? const Color(0xFFDCE7F8) : const Color(0xFFF4F7FB),
-      accent: accent,
+    return (fill: _statusWash(accent, index), accent: accent);
+  }
+
+  ({Color fill, Color accent}) _paymentRowPaint(
+    Map<String, dynamic> payment,
+    int index,
+  ) {
+    final status = (payment['status'] ?? '').toString();
+    final accent = switch (status) {
+      'paid' => const Color(0xFF16A34A),
+      'failed' || 'refunded' => const Color(0xFFDC2626),
+      'cancelled' => const Color(0xFF94A3B8),
+      'awaiting_3d' => const Color(0xFF7C3AED),
+      _ => const Color(0xFFF59E0B),
+    };
+    return (fill: _statusWash(accent, index), accent: accent);
+  }
+
+  Color _statusWash(Color accent, int index) {
+    return Color.alphaBlend(
+      accent.withValues(alpha: index.isEven ? 0.24 : 0.14),
+      Colors.white,
     );
   }
 
@@ -1143,6 +1162,15 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         const Gap(12),
         Expanded(
           child: _erpSheet(
+            headerColor: const Color(0xFFDCE7F8),
+            rowFills: [
+              for (var i = 0; i < slice.length; i++)
+                _paymentRowPaint(slice[i], i).fill,
+            ],
+            rowAccents: [
+              for (var i = 0; i < slice.length; i++)
+                _paymentRowPaint(slice[i], i).accent,
+            ],
             columns: const [
               _ErpColumn('Cari', 240, flex: 1),
               _ErpColumn('Fatura No', 140),
@@ -1304,7 +1332,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final note = _paymentMeta(payment);
     final currency = (payment['currency'] ?? 'TRY').toString();
     return [
-      _erpTd((payment['customer_name'] ?? '—').toString()),
+      _customerCell((payment['customer_name'] ?? '').toString()),
       _erpTd((payment['invoice_number'] ?? '—').toString(), strong: true),
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
       _erpTd(money.format(amount), strong: true, end: true),
