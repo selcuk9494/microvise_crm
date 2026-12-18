@@ -431,7 +431,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Açıklama', 180, flex: 1),
               _ErpColumn('Para Birimi', 96),
               _ErpColumn('Toplam', 112, end: true),
-              _ErpColumn('Kalan', 112, end: true),
+              _ErpColumn('Kalan', 176, end: true),
               _ErpColumn('Durum', 108),
               _ErpColumn('E-fatura', 140),
               _ErpColumn('İşlem', 168),
@@ -597,15 +597,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final canPay = open > 0.009;
     final description = (invoice['description'] ?? '').toString().trim();
     final currency = (invoice['currency'] ?? 'TRY').toString();
+    final rate = double.tryParse('${invoice['exchange_rate']}') ?? 1;
+    final openAmount = open < 0 ? 0.0 : open;
     return [
       _erpTd((invoice['invoice_number'] ?? '—').toString(), strong: true),
       _erpTd((invoice['customer_name'] ?? '—').toString()),
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
       _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary),
       _erpTd(currency, color: _Erp.secondary),
-      _erpTd(money.format(total), strong: true, end: true),
+      _erpTd(_invoiceMoney(total, currency), strong: true, end: true),
       _erpTd(
-        money.format(open < 0 ? 0 : open),
+        _invoiceOpenLabel(openAmount, currency, rate),
         strong: true,
         end: true,
         color: open > 0.009 ? _Erp.warningText : _Erp.successText,
@@ -662,6 +664,21 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         ],
       ),
     ];
+  }
+
+  String _invoiceMoney(double amount, String currency) {
+    final text = NumberFormat('#,##0.00', 'tr_TR').format(amount);
+    final code = currency.toUpperCase();
+    if (code == 'TRY' || code == 'TL') return '$text ₺';
+    return '$text $code';
+  }
+
+  String _invoiceOpenLabel(double open, String currency, double rate) {
+    final label = _invoiceMoney(open, currency);
+    final code = currency.toUpperCase();
+    if ((code == 'TRY' || code == 'TL') || rate <= 1 || open <= 0) return label;
+    final tl = NumberFormat('#,##0.00', 'tr_TR').format(open * rate);
+    return '$label · $tl ₺';
   }
 
   String _invoiceStatus(String status) {

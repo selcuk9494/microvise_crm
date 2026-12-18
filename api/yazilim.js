@@ -74,7 +74,10 @@ async function ensureYazilimTables() {
       add column if not exists reminded_at timestamptz,
       add column if not exists bank_request_xml text,
       add column if not exists bank_response_xml text,
-      add column if not exists reversal_xml text
+      add column if not exists reversal_xml text,
+      add column if not exists fx_amount numeric(14, 2),
+      add column if not exists fx_currency text,
+      add column if not exists exchange_rate numeric(14, 6)
   `);
   await query(`
     create index if not exists idx_yazilim_pos_payments_invoice
@@ -376,6 +379,7 @@ function htmlPage(title, body) {
     .kicker{font-size:12px;color:#64748b}
     .who{font-size:14px;font-weight:600;margin-top:2px}
     .amount{font-size:20px;font-weight:700;letter-spacing:-.03em;white-space:nowrap}
+    .try{margin-top:3px;font-size:13px;font-weight:650;color:#475569;white-space:nowrap}
     .desc{margin:0 0 8px;font-size:13px}
     label{display:block;font-size:12px;font-weight:600;margin:0 0 6px;color:#334155}
     .field{margin-top:12px}
@@ -408,7 +412,70 @@ function sendHtml(res, status, html) {
 
 function moneyLabel(amount, currency) {
   const value = Number(amount || 0);
-  return `${value.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || 'TRY'}`;
+  const code = String(currency || 'TRY').toUpperCase() === 'TRY' ? 'TL' : currency;
+  return `${value.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${code || 'TL'}`;
+}
+
+function roundMoney(amount) {
+  return Math.round(Number(amount || 0) * 100) / 100;
+}
+
+function invoiceCurrency(invoice) {
+  const code = String(invoice?.currency || 'TRY').trim().toUpperCase();
+  return code === 'TL' ? 'TRY' : code || 'TRY';
+}
+
+function chargeForInvoice(invoice) {
+  const remaining = roundMoney(Number(invoice.grand_total || 0) - Number(invoice.paid_amount || 0));
+  if (remaining <= 0) return { error: 'Bu faturanın açık tutarı yok.' };
+  const currency = invoiceCurrency(invoice);
+  if (currency === 'TRY') {
+    return {
+      minor: toMinorAmount(remaining),
+      currency: 'TRY',
+      fxAmount: null,
+      fxCurrency: null,
+      rate: 1,
+    };
+  }
+  const rate = Number(invoice.exchange_rate || 0);
+  if (!(rate > 1)) {
+    return { error: 'Döviz faturada kur yok. Faturayı düzenleyip kuru kaydedin.' };
+  }
+  const tryAmount = roundMoney(remaining * rate);
+  const minor = toMinorAmount(tryAmount);
+  if (minor <= 0) return { error: 'TL karşılığı hesaplanamadı.' };
+  return {
+    minor,
+    currency: 'TRY',
+    fxAmount: remaining,
+    fxCurrency: currency,
+    rate,
+  };
+}
+
+function invoiceCredit(payment) {
+  const fx = Number(payment?.fx_amount || 0);
+  if (fx > 0) return fx;
+  return Number(payment?.amount_minor || 0) / 100;
+}
+
+function chargeLabel(payment) {
+  const tryLabel = moneyLabel(Number(payment.amount_minor || 0) / 100, 'TL');
+  if (payment.fx_currency && Number(payment.fx_amount || 0) > 0) {
+    return `${moneyLabel(payment.fx_amount, payment.fx_currency)} · ${tryLabel}`;
+  }
+  return tryLabel;
+}
+
+function paymentAmountHtml(payment) {
+  if (payment.fx_currency && Number(payment.fx_amount || 0) > 0) {
+    return (
+      `<div class="amount">${escapeHtml(moneyLabel(payment.fx_amount, payment.fx_currency))}</div>` +
+      `<div class="try">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, 'TL'))}</div>`
+    );
+  }
+  return `<div class="amount">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, payment.currency))}</div>`;
 }
 
 const PAYMENT_ACCOUNT = {
@@ -536,7 +603,8 @@ async function loadPayment(token) {
     `
       select p.*, i.customer_name, i.customer_email, i.customer_phone,
              i.description, i.invoice_number, i.status as invoice_status,
-             i.grand_total, i.paid_amount
+             i.grand_total, i.paid_amount, i.currency as invoice_currency,
+             i.exchange_rate as invoice_exchange_rate
       from public.yazilim_pos_payments p
       join public.yazilim_invoices i on i.id = p.invoice_id
       where p.token = $1
@@ -561,7 +629,7 @@ function paymentForm(payment, error, posMode = 'test') {
          <div class="kicker">${escapeHtml(payment.invoice_number)}</div>
          <div class="who">${escapeHtml(payment.customer_name)}</div>
        </div>
-       <div class="amount">${escapeHtml(moneyLabel(payment.amount_minor / 100, payment.currency))}</div>
+       <div>${paymentAmountHtml(payment)}</div>
      </div>
      ${payment.description ? `<p class="desc">${escapeHtml(payment.description)}</p>` : ''}
      ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
@@ -595,12 +663,66 @@ function paymentForm(payment, error, posMode = 'test') {
   );
 }
 
+async function repriceOpenPayments() {
+  const open = await query(
+    `
+      select p.*, i.currency as invoice_currency, i.exchange_rate as invoice_exchange_rate,
+             i.grand_total, i.paid_amount
+      from public.yazilim_pos_payments p
+      join public.yazilim_invoices i on i.id = p.invoice_id
+      where p.status in ('pending', 'failed')
+    `,
+  );
+  for (const payment of open.rows) {
+    await priceUnpaidPayment(payment);
+  }
+}
+
+async function priceUnpaidPayment(payment) {
+  if (!payment) return { payment };
+  if (!['pending', 'failed'].includes(String(payment.status || ''))) return { payment };
+  const charge = chargeForInvoice({
+    currency: payment.invoice_currency,
+    exchange_rate: payment.invoice_exchange_rate,
+    grand_total: payment.grand_total,
+    paid_amount: payment.paid_amount,
+  });
+  if (charge.error) return charge;
+  const same =
+    Number(payment.amount_minor) === charge.minor &&
+    String(payment.currency || '').toUpperCase() === 'TRY' &&
+    Number(payment.fx_amount || 0) === Number(charge.fxAmount || 0) &&
+    String(payment.fx_currency || '') === String(charge.fxCurrency || '');
+  if (same) return { payment };
+  const updated = await query(
+    `
+      update public.yazilim_pos_payments
+      set amount_minor = $2,
+          currency = 'TRY',
+          fx_amount = $3,
+          fx_currency = $4,
+          exchange_rate = $5
+      where id = $1 and status in ('pending', 'failed')
+      returning amount_minor, currency, fx_amount, fx_currency, exchange_rate, status
+    `,
+    [payment.id, charge.minor, charge.fxAmount, charge.fxCurrency, charge.rate],
+  );
+  if (!updated.rows[0]) return { payment };
+  return { payment: { ...payment, ...updated.rows[0] } };
+}
+
 async function handlePublicPay(req, res, token) {
-  const payment = await loadPayment(token);
+  let payment = await loadPayment(token);
   if (!payment) {
     sendHtml(res, 404, htmlPage('Ödeme yok', '<h1>Ödeme linki bulunamadı</h1>'));
     return;
   }
+  const priced = await priceUnpaidPayment(payment);
+  if (priced.error) {
+    sendHtml(res, 200, htmlPage('Kur yok', `<h1>${escapeHtml(priced.error)}</h1>`));
+    return;
+  }
+  payment = priced.payment;
   if (payment.status === 'paid') {
     sendHtml(
       res,
@@ -784,7 +906,7 @@ async function markPaid(payment, result) {
     [payment.invoice_id],
   );
   const current = fresh.rows[0] || {};
-  const paid = Number(current.paid_amount || 0) + payment.amount_minor / 100;
+  const paid = Number(current.paid_amount || 0) + invoiceCredit(payment);
   const total = Number(current.grand_total || 0);
   const status = paid + 0.009 >= total ? 'paid' : 'partial';
   await query(
@@ -799,13 +921,19 @@ async function markPaid(payment, result) {
 }
 
 function receiptPage(payment, closed) {
-  const currency = String(payment.currency || 'TRY').toUpperCase() === 'TRY' ? 'TL' : payment.currency;
-  const amount = escapeHtml(moneyLabel(payment.amount_minor / 100, currency));
+  const fx = payment.fx_currency && Number(payment.fx_amount || 0) > 0;
+  const amount = escapeHtml(
+    fx ? moneyLabel(payment.fx_amount, payment.fx_currency) : moneyLabel(payment.amount_minor / 100, 'TL'),
+  );
+  const tryLine = fx
+    ? `<div class="try">${escapeHtml(moneyLabel(payment.amount_minor / 100, 'TL'))}</div>`
+    : '';
+  const spoken = escapeHtml(chargeLabel(payment));
   const number = escapeHtml(payment.invoice_number);
   const customer = escapeHtml(payment.customer_name || '');
   const sentence = closed
-    ? `${amount} tutarındaki ${number} numaralı fatura kapanmıştır.`
-    : `${amount} tutarındaki ${number} numaralı faturaya tahsilat işlenmiştir.`;
+    ? `${spoken} tutarındaki ${number} numaralı fatura kapanmıştır.`
+    : `${spoken} tutarındaki ${number} numaralı faturaya tahsilat işlenmiştir.`;
   const state = closed ? 'Fatura kapandı' : 'Tahsilat işlendi';
   return `<!doctype html>
 <html lang="tr">
@@ -822,6 +950,7 @@ function receiptPage(payment, closed) {
     h1{margin:0;font-size:22px;font-weight:650;letter-spacing:-.03em}
     .who{margin:6px 0 0;color:#64748b;font-size:13px}
     .amount{margin:18px 0 0;font-size:34px;font-weight:700;letter-spacing:-.04em}
+    .try{margin-top:4px;color:#475569;font-size:16px;font-weight:650}
     .chip{display:inline-block;margin-top:10px;padding:4px 10px;border-radius:999px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:12px;font-weight:650}
     .note{margin:0;padding:16px 28px 22px;border-top:1px solid #eef2f7;color:#334155;font-size:15px;line-height:1.5}
     .foot{padding:0 28px 22px;color:#94a3b8;font-size:12px}
@@ -836,6 +965,7 @@ function receiptPage(payment, closed) {
       <h1>Ödeme alındı</h1>
       ${customer ? `<p class="who">${customer}</p>` : ''}
       <div class="amount">${amount}</div>
+      ${tryLine}
       <div class="chip">${state} · ${number}</div>
     </div>
     <p class="note">${sentence}</p>
@@ -962,9 +1092,11 @@ async function handleCrm(req, res) {
       const statuses = view === 'tahsilat'
         ? ['paid']
         : ['pending', 'awaiting_3d', 'failed', 'cancelled', 'paid', 'refunded'];
+      if (view === 'sanal_pos') await repriceOpenPayments();
       const result = await query(
         `
           select p.id, p.invoice_id, p.token, p.status, p.amount_minor, p.currency,
+                 p.fx_amount, p.fx_currency,
                  p.response_message, p.created_at, p.paid_at, p.reminded_at,
                  p.provision_number,
                  i.invoice_number, i.customer_name, i.customer_email, i.description
@@ -984,7 +1116,7 @@ async function handleCrm(req, res) {
       `
         select
           id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
-          description, currency, grand_total, paid_amount, status, created_at, invoice_date,
+          description, currency, exchange_rate, grand_total, paid_amount, status, created_at, invoice_date,
           is_active, external_invoice_number, external_pdf_name,
           (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
@@ -1537,7 +1669,7 @@ async function handleCrm(req, res) {
       [payment.id, last.code || '00', (last.message || 'İptal edildi').slice(0, 400)],
     );
     if (marked.rows.length) {
-      const paid = Math.max(0, Number(payment.paid_amount || 0) - payment.amount_minor / 100);
+      const paid = Math.max(0, Number(payment.paid_amount || 0) - invoiceCredit(payment));
       const total = Number(payment.grand_total || 0);
       const status = paid <= 0.009 ? 'open' : paid + 0.009 >= total ? 'paid' : 'partial';
       await query(
@@ -1561,7 +1693,10 @@ async function handleCrm(req, res) {
     const found = await query(
       `
         select p.id, p.token, p.status, p.amount_minor, p.currency,
+               p.fx_amount, p.fx_currency,
                i.customer_name, i.customer_email, i.invoice_number,
+               i.currency as invoice_currency, i.exchange_rate as invoice_exchange_rate,
+               i.grand_total, i.paid_amount,
                i.external_invoice_number, i.external_pdf, i.external_pdf_name
         from public.yazilim_pos_payments p
         join public.yazilim_invoices i on i.id = p.invoice_id
@@ -1569,8 +1704,11 @@ async function handleCrm(req, res) {
       `,
       [paymentId],
     );
-    const row = found.rows[0];
+    let row = found.rows[0];
     if (!row) return badRequest(req, res, 'Ödeme kaydı yok.');
+    const priced = await priceUnpaidPayment(row);
+    if (priced.error) return badRequest(req, res, priced.error);
+    row = priced.payment;
     if (row.status === 'paid') {
       return badRequest(req, res, 'Tahsil edilmiş ödemeye hatırlatma gitmez.');
     }
@@ -1584,7 +1722,7 @@ async function handleCrm(req, res) {
     const filename = String(row.external_pdf_name || `efatura-${official}.pdf`)
       .replace(/[^\w.\-]+/g, '_')
       .slice(0, 80);
-    const amountLabel = moneyLabel(row.amount_minor / 100, row.currency);
+    const amountLabel = chargeLabel(row);
     const url = `${publicBaseUrl(req)}/y/${row.token}`;
     await sendEmail({
       to: row.customer_email,
@@ -1634,7 +1772,7 @@ async function handleCrm(req, res) {
     const filename = String(invoice.external_pdf_name || `efatura-${official}.pdf`)
       .replace(/[^\w.\-]+/g, '_')
       .slice(0, 80);
-    const amountLabel = moneyLabel(linked.payment.amount_minor / 100, linked.payment.currency);
+    const amountLabel = chargeLabel(linked.payment);
     await sendEmail({
       to: invoice.customer_email,
       subject: `Microvise Yazılım ödeme · ${official}`,
@@ -1709,7 +1847,7 @@ async function loadYazilimInvoice(invoiceId, withPdf) {
       ? `select * from public.yazilim_invoices where id = $1 and is_active = true`
       : `
           select id, customer_name, customer_email, customer_phone, invoice_number,
-                 description, currency, grand_total, paid_amount, status,
+                 description, currency, exchange_rate, grand_total, paid_amount, status,
                  external_invoice_number, external_pdf_name,
                  (external_pdf is not null) as has_external_pdf
           from public.yazilim_invoices
@@ -1721,20 +1859,33 @@ async function loadYazilimInvoice(invoiceId, withPdf) {
 }
 
 async function ensurePaymentLink(req, invoice) {
-  const remaining = Number(invoice.grand_total) - Number(invoice.paid_amount || 0);
-  const minor = toMinorAmount(remaining);
-  if (minor <= 0) return { error: 'Bu faturanın açık tutarı yok.' };
+  const charge = chargeForInvoice(invoice);
+  if (charge.error) return { error: charge.error };
+  await query(
+    `
+      update public.yazilim_pos_payments
+      set amount_minor = $2,
+          currency = 'TRY',
+          fx_amount = $3,
+          fx_currency = $4,
+          exchange_rate = $5
+      where invoice_id = $1
+        and status in ('pending', 'failed')
+    `,
+    [invoice.id, charge.minor, charge.fxAmount, charge.fxCurrency, charge.rate],
+  );
   const existing = await query(
     `
-      select token, amount_minor, currency, status
+      select token, amount_minor, currency, status, fx_amount, fx_currency, exchange_rate
       from public.yazilim_pos_payments
       where invoice_id = $1
         and status in ('pending', 'awaiting_3d', 'failed')
         and amount_minor = $2
+        and currency = 'TRY'
       order by created_at desc
       limit 1
     `,
-    [invoice.id, minor],
+    [invoice.id, charge.minor],
   );
   if (existing.rows[0]) {
     const row = existing.rows[0];
@@ -1745,11 +1896,11 @@ async function ensurePaymentLink(req, invoice) {
   const inserted = await query(
     `
       insert into public.yazilim_pos_payments
-        (invoice_id, token, merchant_order_id, amount_minor, currency)
-      values ($1, $2, $3, $4, $5)
-      returning token, amount_minor, currency, status
+        (invoice_id, token, merchant_order_id, amount_minor, currency, fx_amount, fx_currency, exchange_rate)
+      values ($1, $2, $3, $4, 'TRY', $5, $6, $7)
+      returning token, amount_minor, currency, status, fx_amount, fx_currency, exchange_rate
     `,
-    [invoice.id, token, merchantOrderId, minor, invoice.currency || 'TRY'],
+    [invoice.id, token, merchantOrderId, charge.minor, charge.fxAmount, charge.fxCurrency, charge.rate],
   );
   const row = inserted.rows[0];
   return { payment: row, url: `${publicBaseUrl(req)}/y/${row.token}` };
