@@ -463,23 +463,34 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
             </td>
           </tr>
           <tr>
-            <td align="center" style="padding:18px 24px 8px;">
+            <td align="center" style="padding:18px 24px 6px;">
               <a href="${href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;">Güvenli öde</a>
             </td>
           </tr>
           <tr>
-            <td style="padding:8px 24px 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.5;color:#0f172a;">
-              Hesaba ödeme yapmak isterseniz:
+            <td align="center" style="padding:10px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:0.04em;color:#94a3b8;">
+              veya hesaba yatırın
             </td>
           </tr>
           <tr>
-            <td style="padding:8px 24px 4px;">
+            <td style="padding:0 24px 8px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
                 <tr>
-                  <td style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.55;color:#0f172a;">
-                    <div style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.name)}</div>
-                    <div style="margin-top:8px;">Halk Bank TL<br><span style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.tl)}</span></div>
-                    <div style="margin-top:8px;">Halk Bank USD<br><span style="font-weight:700;">${escapeHtml(PAYMENT_ACCOUNT.usd)}</span></div>
+                  <td style="padding:14px 16px 6px;font-family:Segoe UI,Arial,sans-serif;">
+                    <div style="font-size:12px;color:#64748b;">Hesap sahibi</div>
+                    <div style="font-size:13px;font-weight:700;line-height:1.4;color:#0f172a;margin-top:2px;">${escapeHtml(PAYMENT_ACCOUNT.name)}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 16px 4px;font-family:Segoe UI,Arial,sans-serif;">
+                    <div style="font-size:12px;color:#64748b;">Halk Bank TL</div>
+                    <div style="font-size:15px;font-weight:700;letter-spacing:0.02em;color:#1d4ed8;margin-top:2px;">${escapeHtml(PAYMENT_ACCOUNT.tl)}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:8px 16px 14px;font-family:Segoe UI,Arial,sans-serif;">
+                    <div style="font-size:12px;color:#64748b;">Halk Bank USD</div>
+                    <div style="font-size:15px;font-weight:700;letter-spacing:0.02em;color:#1d4ed8;margin-top:2px;">${escapeHtml(PAYMENT_ACCOUNT.usd)}</div>
                   </td>
                 </tr>
               </table>
@@ -487,7 +498,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url }) {
           </tr>
           <tr>
             <td style="padding:8px 24px 22px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.45;color:#64748b;">
-              Ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>
+              Kartla ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>
               crm.microvise.net
             </td>
           </tr>
