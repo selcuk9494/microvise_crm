@@ -531,28 +531,26 @@ function invoiceContentText(invoice, items) {
 
 function invoiceContentHtml(invoice, items) {
   const currency = invoiceCurrency(invoice) === 'TRY' ? 'TL' : invoiceCurrency(invoice);
-  const cell = 'padding:8px 0;border-bottom:1px solid #e2e8f0;font-family:Segoe UI,Arial,sans-serif;vertical-align:top;';
+  const cell = 'padding:2px 0;border-bottom:1px solid #eef2f7;font-family:Segoe UI,Arial,sans-serif;vertical-align:top;line-height:1.2;';
   const rows = (items || [])
     .map((item) => {
       const note = String(item.notes || '').trim();
       return `<tr>
-        <td style="${cell}font-size:13px;color:#0f172a;word-break:break-word;">
-          <div>${escapeHtml(item.description || 'Kalem')}</div>
-          ${note ? `<div style="margin-top:2px;font-size:12px;line-height:1.35;color:#64748b;word-break:break-word;">${escapeHtml(note)}</div>` : ''}
+        <td style="${cell}font-size:12px;color:#0f172a;word-break:break-word;">
+          ${escapeHtml(item.description || 'Kalem')}${note ? `<span style="color:#64748b;"> · ${escapeHtml(note)}</span>` : ''}
         </td>
-        <td width="78" align="right" style="${cell}width:78px;font-size:12px;color:#475569;">${escapeHtml(Number(item.quantity || 0).toLocaleString('tr-TR'))} ${escapeHtml(item.unit || '')}</td>
-        <td width="92" align="right" style="${cell}width:92px;padding-left:8px;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(moneyLabel(item.line_total, currency))}</td>
+        <td width="72" align="right" style="${cell}width:72px;font-size:11px;color:#475569;">${escapeHtml(Number(item.quantity || 0).toLocaleString('tr-TR'))}</td>
+        <td width="88" align="right" style="${cell}width:88px;font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(moneyLabel(item.line_total, currency))}</td>
       </tr>`;
     })
     .join('');
   return `<tr>
-      <td style="padding:4px 24px 8px;">
-        <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#64748b;margin-bottom:6px;">Fatura içeriği</div>
+      <td style="padding:2px 20px 4px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;">
-          ${rows || `<tr><td style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#475569;">${escapeHtml(invoice.description || 'Fatura')}</td></tr>`}
+          ${rows || `<tr><td style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#475569;">${escapeHtml(invoice.description || 'Fatura')}</td></tr>`}
           <tr>
-            <td style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#64748b;vertical-align:top;">Toplam</td>
-            <td colspan="2" align="right" style="padding:10px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.3;font-weight:800;color:#0f172a;">${invoiceAmountHtml(invoice)}</td>
+            <td style="padding:6px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#64748b;vertical-align:top;">Toplam</td>
+            <td colspan="2" align="right" style="padding:6px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.25;font-weight:800;color:#0f172a;">${invoiceAmountHtml(invoice)}</td>
           </tr>
         </table>
       </td>
@@ -596,20 +594,20 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f9;padding:28px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;overflow:hidden;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;">
           <tr>
-            <td style="background:#1d4ed8;padding:18px 24px;">
+            <td style="background:#1d4ed8;padding:14px 20px;border-radius:18px 18px 0 0;">
               <div style="font-family:Segoe UI,Arial,sans-serif;font-size:13px;line-height:1.35;font-weight:700;color:#dbeafe;">MİCROVİSE YAZILIM VE DIŞ TİCARET LİMİTED ŞİRKETİ</div>
               <div style="font-family:Segoe UI,Arial,sans-serif;font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">${paid ? 'Ödeme alındı' : 'Ödeme'}</div>
             </td>
           </tr>
           <tr>
-            <td style="padding:22px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5;color:#0f172a;">
+            <td style="padding:14px 20px 6px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.4;color:#0f172a;">
               Merhaba ${name},<br>${lead}
             </td>
           </tr>
           <tr>
-            <td style="padding:12px 24px 4px;">
+            <td style="padding:8px 20px 4px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
                 <tr>
                   <td style="padding:14px 16px;font-family:Segoe UI,Arial,sans-serif;">
@@ -624,25 +622,21 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
               </table>
             </td>
           </tr>
-          ${contentHtml || ''}
           ${
             url
               ? `<tr>
-            <td align="center" style="padding:18px 24px 6px;">
-              <a href="${href}" style="display:inline-block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:14px 28px;border-radius:12px;">Güvenli öde</a>
-            </td>
-          </tr>
-          <tr>
-            <td align="center" style="padding:10px 24px 8px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:0.04em;color:#94a3b8;">
-              veya hesaba yatırın
+            <td align="center" style="padding:10px 20px 8px;">
+              <a href="${href}" style="display:block;background:#1d4ed8;color:#ffffff;font-family:Segoe UI,Arial,sans-serif;font-size:16px;font-weight:700;text-decoration:none;padding:13px 18px;border-radius:12px;text-align:center;">Güvenli öde</a>
             </td>
           </tr>`
               : ''
           }
+          ${contentHtml || ''}
           ${
             url
               ? `<tr>
-            <td style="padding:0 24px 8px;">
+            <td style="padding:8px 20px 4px;">
+              <div style="font-family:Segoe UI,Arial,sans-serif;font-size:12px;letter-spacing:0.04em;color:#94a3b8;text-align:center;padding-bottom:6px;">veya hesaba yatırın</div>
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;">
                 <tr>
                   <td style="padding:14px 16px 6px;font-family:Segoe UI,Arial,sans-serif;">
@@ -668,7 +662,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
               : ''
           }
           <tr>
-            <td style="padding:8px 24px 22px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.45;color:#64748b;">
+            <td style="padding:6px 20px 16px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.4;color:#64748b;">
               ${url ? 'Kartla ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>' : ''}
               crm.microvise.net
             </td>
