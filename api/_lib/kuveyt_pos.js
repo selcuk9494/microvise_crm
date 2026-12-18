@@ -12,6 +12,10 @@ const LIVE_PAY_URL =
   'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelPayGate';
 const LIVE_PROVISION_URL =
   'https://sanalpos.kuveytturk.com.tr/ServiceGateWay/Home/ThreeDModelProvisionGate';
+const TEST_REVERSAL_URL =
+  'https://boatest.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc';
+const LIVE_REVERSAL_URL =
+  'https://boa.kuveytturk.com.tr/BOA.Integration.WCFService/BOA.Integration.VirtualPos/VirtualPosService.svc';
 
 function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
@@ -55,6 +59,7 @@ function kuveytConfigFromEnv() {
     password: String(process.env.KUVEYT_PASSWORD || testDefaults.password),
     payUrl: mode === 'live' ? LIVE_PAY_URL : TEST_PAY_URL,
     provisionUrl: mode === 'live' ? LIVE_PROVISION_URL : TEST_PROVISION_URL,
+    reversalUrl: mode === 'live' ? LIVE_REVERSAL_URL : TEST_REVERSAL_URL,
   };
 }
 
@@ -105,6 +110,7 @@ async function loadKuveytConfig(queryFn) {
         : envFallback.password,
       payUrl: mode === 'live' ? LIVE_PAY_URL : TEST_PAY_URL,
       provisionUrl: mode === 'live' ? LIVE_PROVISION_URL : TEST_PROVISION_URL,
+      reversalUrl: mode === 'live' ? LIVE_REVERSAL_URL : TEST_REVERSAL_URL,
     };
   return merged;
   } catch (_) {
@@ -285,10 +291,98 @@ function buildProvisionXml({
   );
 }
 
-function postXmlViaRelay(relayUrl, token, url, xml) {
+function soapTag(name, value) {
+  return `<ser:${name}>${xmlEscape(value)}</ser:${name}>`;
+}
+
+function buildReversalSoap({
+  config,
+  kind,
+  merchantId,
+  customerId,
+  merchantOrderId,
+  orderId,
+  amountMinor,
+  currency,
+  provisionNumber,
+  rrn,
+  stan,
+}) {
+  const merchant = bankInteger(merchantId || config.merchantId);
+  const customer = bankInteger(customerId || config.customerId);
+  const amount = String(Math.round(Number(amountMinor) || 0));
+  const hash = provisionHash({
+    merchantId: merchant,
+    merchantOrderId,
+    amount,
+    userName: config.userName,
+    password: config.password,
+  });
+  const displayAmount = kind === 'SaleReversal' ? amount : '0';
+  return (
+    '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:ser="http://boa.net/BOA.Integration.VirtualPos/Service">' +
+    '<soapenv:Body>' +
+    `<ser:${kind}>` +
+    '<ser:request>' +
+    soapTag('IsFromExternalNetwork', 'true') +
+    soapTag('BusinessKey', '0') +
+    soapTag('ResourceId', '0') +
+    soapTag('ActionId', '0') +
+    soapTag('LanguageId', '0') +
+    soapTag('CustomerId', customer) +
+    soapTag('MailOrTelephoneOrder', 'true') +
+    soapTag('Amount', amount) +
+    soapTag('MerchantId', merchant) +
+    soapTag('OrderId', orderId) +
+    soapTag('RRN', rrn) +
+    soapTag('Stan', stan) +
+    soapTag('ProvisionNumber', provisionNumber) +
+    '<ser:VPosMessage>' +
+    soapTag('APIVersion', 'TDV2.0.0') +
+    soapTag('InstallmentMaturityCommisionFlag', '0') +
+    soapTag('HashData', hash) +
+    soapTag('MerchantId', merchant) +
+    soapTag('SubMerchantId', '0') +
+    soapTag('CustomerId', customer) +
+    soapTag('UserName', config.userName) +
+    soapTag('CardType', 'Visa') +
+    soapTag('BatchID', '0') +
+    soapTag('TransactionType', kind) +
+    soapTag('InstallmentCount', '0') +
+    soapTag('Amount', amount) +
+    soapTag('DisplayAmount', displayAmount) +
+    soapTag('CancelAmount', amount) +
+    soapTag('MerchantOrderId', merchantOrderId) +
+    soapTag('FECAmount', '0') +
+    soapTag('CurrencyCode', currencyCode(currency)) +
+    soapTag('QeryId', '0') +
+    soapTag('DebtId', '0') +
+    soapTag('SurchargeAmount', '0') +
+    soapTag('SGKDebtAmount', '0') +
+    soapTag('TransactionSecurity', '1') +
+    '</ser:VPosMessage>' +
+    '</ser:request>' +
+    `</ser:${kind}>` +
+    '</soapenv:Body>' +
+    '</soapenv:Envelope>'
+  );
+}
+
+function reversalSoapAction(kind) {
+  return `http://boa.net/BOA.Integration.VirtualPos/Service/IVirtualPosService/${kind}`;
+}
+
+function postXmlViaRelay(relayUrl, token, url, xml, extraHeaders) {
   const relay = new URL(relayUrl);
   const body = Buffer.from(xml, 'utf8');
   const ca = String(process.env.KUVEYT_RELAY_CA || '').trim();
+  const headers = {
+    'Content-Type': 'application/xml',
+    'Content-Length': body.length,
+    Authorization: `Bearer ${token}`,
+    'X-Kuveyt-Url': url,
+    ...(extraHeaders || {}),
+  };
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -299,12 +393,7 @@ function postXmlViaRelay(relayUrl, token, url, xml) {
         method: 'POST',
         ca: ca || undefined,
         servername: relay.hostname,
-        headers: {
-          'Content-Type': 'application/xml',
-          'Content-Length': body.length,
-          Authorization: `Bearer ${token}`,
-          'X-Kuveyt-Url': url,
-        },
+        headers,
         timeout: 50000,
       },
       (res) => {
@@ -328,19 +417,48 @@ function postXmlViaRelay(relayUrl, token, url, xml) {
 }
 
 async function postXml(url, xml) {
+  return postBank(url, xml, { 'Content-Type': 'application/xml' });
+}
+
+async function postBank(url, body, headers) {
   const relay = String(process.env.KUVEYT_RELAY_URL || '').trim();
   const token = String(process.env.KUVEYT_RELAY_TOKEN || '').trim();
-  if (relay && token) return postXmlViaRelay(relay, token, url, xml);
+  if (relay && token) {
+    const extra = {};
+    if (headers['Content-Type'] && headers['Content-Type'] !== 'application/xml') {
+      extra['X-Kuveyt-Content-Type'] = headers['Content-Type'];
+    }
+    if (headers.SOAPAction) extra['X-Kuveyt-SoapAction'] = headers.SOAPAction;
+    return postXmlViaRelay(relay, token, url, body, extra);
+  }
   const response = await fetch(url, {
     method: 'POST',
     redirect: 'manual',
     headers: {
-      'Content-Type': 'application/xml',
-      'Content-Length': Buffer.byteLength(xml).toString(),
+      ...headers,
+      'Content-Length': Buffer.byteLength(body).toString(),
     },
-    body: xml,
+    body,
   });
   return response.text();
+}
+
+async function postReversal(config, kind, soap) {
+  const headers = {
+    'Content-Type': 'text/xml; charset=UTF-8',
+    SOAPAction: reversalSoapAction(kind),
+  };
+  const primary = config.reversalUrl;
+  try {
+    return await postBank(primary, soap, headers);
+  } catch (error) {
+    const basic = `${primary}/Basic`;
+    try {
+      return await postBank(basic, soap, headers);
+    } catch (_) {
+      throw error;
+    }
+  }
 }
 
 function decodeXml(value) {
@@ -357,6 +475,20 @@ function xmlTag(xml, tag) {
   return match ? decodeXml(match[1].trim()) : '';
 }
 
+function xmlTagAny(xml, tag) {
+  const match = String(xml || '').match(
+    new RegExp(`<(?:[\\w.-]+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w.-]+:)?${tag}>`, 'i'),
+  );
+  return match ? decodeXml(match[1].trim()) : '';
+}
+
+function reversalResult(xml) {
+  const code = xmlTagAny(xml, 'ResponseCode');
+  const message =
+    xmlTagAny(xml, 'ErrorMessage') || xmlTagAny(xml, 'ResponseMessage') || xmlTagAny(xml, 'faultstring');
+  return { code, message, ok: code === '00' };
+}
+
 module.exports = {
   kuveytConfig,
   kuveytConfigFromEnv,
@@ -369,6 +501,10 @@ module.exports = {
   currencyCode,
   buildPayXml,
   buildProvisionXml,
+  buildReversalSoap,
   postXml,
+  postReversal,
+  reversalResult,
   xmlTag,
+  xmlTagAny,
 };

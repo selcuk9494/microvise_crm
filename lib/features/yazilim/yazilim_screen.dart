@@ -189,7 +189,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   String get _subtitle {
     return switch (widget.section) {
       'sanal_pos' =>
-        'Ödeme linkleri. Tahsil edilen kayıt listede kalır, hatırlatma tekrar mail gider.',
+        'Ödeme linkleri. Tahsil edilen tutar İptal ile karta döner.',
       'tahsilat' => 'Kuveyt Türk ile tahsil edilen ödemeler.',
       _ => _mode == 'live'
           ? 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir'
@@ -641,7 +641,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final query = _query.trim().toLowerCase();
     final rows = _payments.where((payment) {
       final status = (payment['status'] ?? '').toString();
-      if (_paymentFilter == 'active' && status == 'cancelled') return false;
+      if (_paymentFilter == 'active' && (status == 'cancelled' || status == 'refunded')) {
+        return false;
+      }
       if (_paymentFilter != 'active' &&
           _paymentFilter != 'all' &&
           status != _paymentFilter) {
@@ -800,6 +802,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                     DropdownMenuItem(value: 'failed', child: Text('Başarısız')),
                     DropdownMenuItem(value: 'paid', child: Text('Tahsil edildi')),
                     DropdownMenuItem(value: 'cancelled', child: Text('İptal')),
+                    DropdownMenuItem(value: 'refunded', child: Text('İptal edildi')),
                   ],
                   onChanged: (value) {
                     if (value == null) return;
@@ -866,7 +869,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   ) {
     final status = (payment['status'] ?? '').toString();
     final amount = (int.tryParse('${payment['amount_minor']}') ?? 0) / 100;
-    final canRemind = canAct && status != 'paid' && status != 'cancelled';
+    final canRemind = canAct && status != 'paid' && status != 'cancelled' && status != 'refunded';
+    final canRefund = canAct && status == 'paid';
     final when = _paymentDate(payment);
     final note = _paymentMeta(payment);
     final currency = (payment['currency'] ?? 'TRY').toString();
@@ -878,7 +882,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _erpTd(currency, color: _Erp.secondary),
       _erpBadge(_paymentStatus(status), _paymentToneName(status)),
       _erpTd(note.isEmpty ? '—' : note, color: status == 'paid' ? _Erp.successText : _Erp.secondary),
-      canRemind
+      canRefund
+          ? _paymentLink('İptal', () => _refundPayment(payment))
+          : canRemind
           ? Row(
               children: [
                 _paymentLink('Hatırlat', () => _remindPayment(payment)),
@@ -1414,6 +1420,50 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     }
   }
 
+  Future<void> _refundPayment(Map<String, dynamic> payment) async {
+    final amount = ((int.tryParse('${payment['amount_minor']}') ?? 0) / 100)
+        .toStringAsFixed(2)
+        .replaceAll('.', ',');
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Ödemeyi iptal et'),
+        content: Text(
+          '${payment['invoice_number'] ?? 'Fatura'} için çekilen $amount TL karta geri gönderilir. Fatura yeniden açık olur.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('İptal et'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'refund_payment'},
+        body: {'paymentId': '${payment['id']}'},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ödeme iptal edildi. Tutar karta döner.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('İptal edilemedi: $error')),
+      );
+    }
+  }
+
   Future<void> _cancelPayment(Map<String, dynamic> payment) async {
     final accepted = await showDialog<bool>(
       context: context,
@@ -1560,6 +1610,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'awaiting_3d' => '3D',
       'failed' => 'Başarısız',
       'cancelled' => 'İptal',
+      'refunded' => 'İptal edildi',
       _ => 'Bekliyor',
     };
   }
@@ -1569,6 +1620,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'paid' => 'success',
       'failed' => 'danger',
       'cancelled' => 'neutral',
+      'refunded' => 'danger',
       'awaiting_3d' => 'warning',
       _ => 'info',
     };

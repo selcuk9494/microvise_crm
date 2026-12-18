@@ -17,8 +17,12 @@ const {
   toMinorAmount,
   buildPayXml,
   buildProvisionXml,
+  buildReversalSoap,
   postXml,
+  postReversal,
+  reversalResult,
   xmlTag,
+  xmlTagAny,
 } = require('./_lib/kuveyt_pos');
 
 let schemaReady = false;
@@ -69,7 +73,8 @@ async function ensureYazilimTables() {
     alter table public.yazilim_pos_payments
       add column if not exists reminded_at timestamptz,
       add column if not exists bank_request_xml text,
-      add column if not exists bank_response_xml text
+      add column if not exists bank_response_xml text,
+      add column if not exists reversal_xml text
   `);
   await query(`
     create index if not exists idx_yazilim_pos_payments_invoice
@@ -676,6 +681,17 @@ async function handlePublicPay(req, res, token) {
   sendHtml(res, 200, bankHtml || htmlPage('Banka yanıtı yok', '<h1>Kuveyt Türk yanıt vermedi</h1>'));
 }
 
+function istanbulDay(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Istanbul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 function bankText(value) {
   return String(value || '')
     .replace(/\+/g, ' ')
@@ -897,7 +913,7 @@ async function handleCrm(req, res) {
     if (view === 'sanal_pos' || view === 'tahsilat') {
       const statuses = view === 'tahsilat'
         ? ['paid']
-        : ['pending', 'awaiting_3d', 'failed', 'cancelled', 'paid'];
+        : ['pending', 'awaiting_3d', 'failed', 'cancelled', 'paid', 'refunded'];
       const result = await query(
         `
           select p.id, p.invoice_id, p.token, p.status, p.amount_minor, p.currency,
@@ -1322,7 +1338,7 @@ async function handleCrm(req, res) {
       `
         update public.yazilim_pos_payments
         set status = 'cancelled'
-        where id = $1 and status <> 'paid'
+        where id = $1 and status in ('pending', 'awaiting_3d', 'failed')
         returning id, status
       `,
       [paymentId],
@@ -1331,6 +1347,107 @@ async function handleCrm(req, res) {
       return badRequest(req, res, 'Tahsil edilmiş ödeme listeden çıkarılamaz.');
     }
     return ok(req, res, { ok: true });
+  }
+  if (action === 'refund_payment') {
+    const paymentId = String(body.paymentId || body.id || '').trim();
+    if (!paymentId) return badRequest(req, res, 'Ödeme kaydı yok.');
+    const found = await query(
+      `
+        select p.*, i.grand_total, i.paid_amount, i.invoice_number
+        from public.yazilim_pos_payments p
+        join public.yazilim_invoices i on i.id = p.invoice_id
+        where p.id = $1
+      `,
+      [paymentId],
+    );
+    const payment = found.rows[0];
+    if (!payment) return badRequest(req, res, 'Ödeme kaydı yok.');
+    if (payment.status === 'refunded') return badRequest(req, res, 'Bu ödeme zaten iptal edilmiş.');
+    if (payment.status !== 'paid') return badRequest(req, res, 'Yalnız tahsil edilmiş ödeme iptal edilir.');
+    if (!payment.order_id || !payment.provision_number || !payment.rrn || !payment.stan) {
+      return badRequest(req, res, 'Banka iptal numaraları eksik. Bu ödeme buradan iptal edilemez.');
+    }
+    const config = await loadKuveytConfig(query);
+    const configError = kuveytConfigError(config);
+    if (configError) return badRequest(req, res, configError);
+    const bankCustomerId = xmlTagAny(payment.bank_response_xml, 'CustomerId') || config.customerId;
+    const bankMerchantId = xmlTagAny(payment.bank_response_xml, 'MerchantId') || config.merchantId;
+    const sameDay = istanbulDay(payment.paid_at) === istanbulDay(new Date());
+    const kinds = sameDay ? ['SaleReversal', 'DrawBack'] : ['DrawBack'];
+    let last = { code: '', message: 'Banka iptali yanıt vermedi.' };
+    let usedKind = kinds[0];
+    for (const kind of kinds) {
+      usedKind = kind;
+      const soap = buildReversalSoap({
+        config,
+        kind,
+        merchantId: bankMerchantId,
+        customerId: bankCustomerId,
+        merchantOrderId: payment.merchant_order_id,
+        orderId: payment.order_id,
+        amountMinor: payment.amount_minor,
+        currency: payment.currency,
+        provisionNumber: payment.provision_number,
+        rrn: payment.rrn,
+        stan: payment.stan,
+      });
+      let raw = '';
+      try {
+        raw = await postReversal(config, kind, soap);
+      } catch (error) {
+        const detail = String(error && error.message ? error.message : error);
+        if (/yanıtı 400/.test(detail)) {
+          return badRequest(
+            req,
+            res,
+            'Ofis bilgisayarındaki program iptali henüz geçirmiyor. Masaüstündeki KuveytIletici klasörünü o bilgisayara kopyalayıp Kur.bat dosyasını yönetici olarak çalıştırın.',
+          );
+        }
+        return badRequest(req, res, 'İptal bankaya ulaşmadı. Ofis bilgisayarı açık olmalı.');
+      }
+      await query(
+        `update public.yazilim_pos_payments set reversal_xml = $2 where id = $1`,
+        [payment.id, redactBankXml(raw)],
+      );
+      last = reversalResult(raw);
+      if (last.ok || /daha önce iptal/i.test(last.message || '')) break;
+      if (kind === 'SaleReversal' && /gün sonu|iade|iptal edilemez|batch/i.test(last.message || '')) {
+        continue;
+      }
+      break;
+    }
+    if (!last.ok && !/daha önce iptal/i.test(last.message || '')) {
+      return badRequest(req, res, last.message || 'Banka iptali onaylamadı.');
+    }
+    const marked = await query(
+      `
+        update public.yazilim_pos_payments
+        set status = 'refunded',
+            response_code = $2,
+            response_message = $3
+        where id = $1 and status = 'paid'
+        returning id
+      `,
+      [payment.id, last.code || '00', (last.message || 'İptal edildi').slice(0, 400)],
+    );
+    if (marked.rows.length) {
+      const paid = Math.max(0, Number(payment.paid_amount || 0) - payment.amount_minor / 100);
+      const total = Number(payment.grand_total || 0);
+      const status = paid <= 0.009 ? 'open' : paid + 0.009 >= total ? 'paid' : 'partial';
+      await query(
+        `
+          update public.yazilim_invoices
+          set paid_amount = $2, status = $3
+          where id = $1
+        `,
+        [payment.invoice_id, paid.toFixed(2), status],
+      );
+    }
+    return ok(req, res, {
+      ok: true,
+      kind: usedKind,
+      message: 'Ödeme iptal edildi. Tutar karta döner.',
+    });
   }
   if (action === 'remind') {
     const paymentId = String(body.paymentId || body.id || '').trim();
