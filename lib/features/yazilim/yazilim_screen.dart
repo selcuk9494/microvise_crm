@@ -422,17 +422,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
-        const Gap(12),
+        const Gap(8),
         Expanded(
           child: _erpSheet(
-            rowHeight: 52,
-            headerColor: const Color(0xFFDCE7F8),
-            rowFills: [
-              for (var i = 0; i < slice.length; i++) _invoiceRowPaint(slice[i], i).fill,
-            ],
-            rowAccents: [
-              for (var i = 0; i < slice.length; i++) _invoiceRowPaint(slice[i], i).accent,
-            ],
+            rowHeight: 40,
+            headerColor: const Color(0xFFF1F5F9),
+            rowFills: _zebra(slice.length),
             columns: const [
               _ErpColumn('Fatura No', 124),
               _ErpColumn('Cari', 168, flex: 2),
@@ -476,7 +471,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(8),
         child: Column(
           children: [
             Row(
@@ -594,44 +589,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
-  ({Color fill, Color accent}) _invoiceRowPaint(
-    Map<String, dynamic> invoice,
-    int index,
-  ) {
-    final passive = invoice['is_active'] == false;
-    final status = (invoice['status'] ?? '').toString();
-    final accent = passive
-        ? const Color(0xFF94A3B8)
-        : switch (status) {
-            'paid' => const Color(0xFF16A34A),
-            'partial' => const Color(0xFF2563EB),
-            'cancelled' => const Color(0xFFDC2626),
-            'draft' => const Color(0xFF7C3AED),
-            _ => const Color(0xFFF59E0B),
-          };
-    return (fill: _statusWash(accent, index), accent: accent);
-  }
-
-  ({Color fill, Color accent}) _paymentRowPaint(
-    Map<String, dynamic> payment,
-    int index,
-  ) {
-    final status = (payment['status'] ?? '').toString();
-    final accent = switch (status) {
-      'paid' => const Color(0xFF16A34A),
-      'failed' || 'refunded' => const Color(0xFFDC2626),
-      'cancelled' => const Color(0xFF94A3B8),
-      'awaiting_3d' => const Color(0xFF7C3AED),
-      _ => const Color(0xFFF59E0B),
-    };
-    return (fill: _statusWash(accent, index), accent: accent);
-  }
-
-  Color _statusWash(Color accent, int index) {
-    return Color.alphaBlend(
-      accent.withValues(alpha: index.isEven ? 0.24 : 0.14),
-      Colors.white,
-    );
+  List<Color> _zebra(int count) {
+    return [
+      for (var i = 0; i < count; i++)
+        i.isEven ? const Color(0xFFF5F7FB) : Colors.white,
+    ];
   }
 
   Widget _customerCell(String name) {
@@ -653,34 +615,34 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return Row(
       children: [
         Container(
-          width: 28,
-          height: 28,
+          width: 22,
+          height: 22,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: hue.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
             letter,
             style: GoogleFonts.inter(
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w700,
               color: hue,
               height: 1,
             ),
           ),
         ),
-        const Gap(8),
+        const Gap(6),
         Expanded(
           child: Text(
             trimmed.isEmpty ? '—' : trimmed,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: GoogleFonts.inter(
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: _Erp.text,
-              height: 1.2,
+              height: 1.15,
               letterSpacing: -0.1,
             ),
           ),
@@ -710,7 +672,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       ),
       _customerCell((invoice['customer_name'] ?? '').toString()),
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
-      _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary, lines: 2),
+      _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary),
       _invoiceTagChip(invoice),
       _moneyCell(total, currency),
       _moneyCell(openAmount, currency, open: true, rate: rate),
@@ -965,20 +927,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           TextSpan(
             text: number,
             style: GoogleFonts.inter(
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: amountColor,
-              height: 1.15,
+              height: 1.1,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           TextSpan(
             text: fx ? ' $code' : ' ₺',
             style: GoogleFonts.inter(
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: FontWeight.w700,
               color: currencyColor,
-              height: 1.15,
+              height: 1.1,
             ),
           ),
         ],
@@ -1000,10 +962,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: GoogleFonts.inter(
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: FontWeight.w600,
             color: _Erp.primary,
-            height: 1.15,
+            height: 1.1,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
@@ -1157,18 +1119,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _paymentFilterBar(canAct),
-        const Gap(12),
+        const Gap(8),
         Expanded(
           child: _erpSheet(
-            headerColor: const Color(0xFFDCE7F8),
-            rowFills: [
-              for (var i = 0; i < slice.length; i++)
-                _paymentRowPaint(slice[i], i).fill,
-            ],
-            rowAccents: [
-              for (var i = 0; i < slice.length; i++)
-                _paymentRowPaint(slice[i], i).accent,
-            ],
+            rowHeight: 40,
+            headerColor: const Color(0xFFF1F5F9),
+            rowFills: _zebra(slice.length),
             columns: const [
               _ErpColumn('Cari', 240, flex: 1),
               _ErpColumn('Fatura No', 140),
@@ -1218,7 +1174,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(8),
         child: Column(
           children: [
             Row(
@@ -1458,10 +1414,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       maxLines: lines,
       overflow: TextOverflow.ellipsis,
       style: GoogleFonts.inter(
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
         color: color ?? _Erp.text,
-        height: 1.25,
+        height: 1.15,
         letterSpacing: -0.1,
       ),
     );
@@ -1498,14 +1454,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
-                    height: header ? 36 : rowHeight,
+                    height: header ? 30 : rowHeight,
                     child: Row(
                       children: [
                         for (var i = 0; i < columns.length; i++)
                           SizedBox(
                             width: widths[i],
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               child: Align(
                                 alignment: columns[i].end
                                     ? Alignment.centerRight
@@ -1713,8 +1669,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _ => (_Erp.neutralBg, _Erp.neutralBorder, _Erp.neutralText),
     };
     return Container(
-      height: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: colors.$1,
