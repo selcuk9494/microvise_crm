@@ -982,25 +982,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         .where((invoice) => invoice['is_active'] != false)
         .toList();
     if (targets.isEmpty) return;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Toplu mail'),
-        content: Text(
-          '${targets.length} faturanın maili gönderilsin mi? Gönderilen satırlar yeşil görünür.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Gönder'),
-          ),
-        ],
-      ),
-    );
+    final accepted = await _confirmMailSend(targets);
     if (accepted != true || !mounted) return;
     final api = ref.read(apiClientProvider);
     setState(() => _bulkSending = true);
@@ -1186,7 +1168,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 case 'link':
                   if (canPay) _createLink('${invoice['id']}');
                 case 'mail':
-                  if (!passive) _sendMail('${invoice['id']}');
+                  if (!passive) _sendMail(invoice);
                 case 'passive':
                   _setInvoiceActive(invoice, false);
                 case 'tag':
@@ -2357,7 +2339,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Hatırlatma gönder'),
         content: Text(
-          '${payment['customer_name'] ?? 'Müşteri'} için ödeme maili tekrar gönderilsin mi?',
+          '${payment['customer_name'] ?? 'Müşteri'} için ödeme maili şu adrese gidecek:\n${(payment['customer_email'] ?? '').toString().trim().isEmpty ? 'E-posta yok' : payment['customer_email']}\n\nOnaylamadan gönderilmez.',
         ),
         actions: [
           TextButton(
@@ -2575,7 +2557,56 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     }
   }
 
-  Future<void> _sendMail(String invoiceId) async {
+  Future<bool> _confirmMailSend(List<Map<String, dynamic>> invoices) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(invoices.length == 1 ? 'Mail gönder' : 'Toplu mail'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Mail şu adrese gidecek. Onaylamadan gönderilmez.'),
+                const SizedBox(height: 12),
+                for (final invoice in invoices) ...[
+                  Text(
+                    '${invoice['invoice_number'] ?? 'Fatura'} · ${invoice['customer_name'] ?? ''}',
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    () {
+                      final email = (invoice['customer_email'] ?? '').toString().trim();
+                      return email.isEmpty ? 'E-posta yok' : email;
+                    }(),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Gönder'),
+          ),
+        ],
+      ),
+    );
+    return accepted == true;
+  }
+
+  Future<void> _sendMail(Map<String, dynamic> invoice) async {
+    final accepted = await _confirmMailSend([invoice]);
+    if (accepted != true || !mounted) return;
+    final invoiceId = '${invoice['id']}';
     final api = ref.read(apiClientProvider);
     try {
       final data = await api?.postJson(
