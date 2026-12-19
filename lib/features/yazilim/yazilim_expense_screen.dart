@@ -1,11 +1,17 @@
+import 'package:excel/excel.dart' as excel;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_page_layout.dart';
+import '../customers/web_download_helper.dart'
+    if (dart.library.io) '../customers/io_download_helper.dart';
 import 'yazilim_logo_table.dart';
 
 class YazilimExpenseScreen extends ConsumerStatefulWidget {
@@ -25,6 +31,15 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
   DateTime? _from;
   DateTime? _to;
   String _query = '';
+  bool _detailOpen = false;
+  DateTime? _filterFrom;
+  DateTime? _filterTo;
+  String _payFilter = 'all';
+  String _noteFilter = 'all';
+  final _queryController = TextEditingController();
+  final _minAmount = TextEditingController();
+  final _maxAmount = TextEditingController();
+  final _category = TextEditingController();
 
   @override
   void initState() {
@@ -33,10 +48,20 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
   }
 
   @override
+  void dispose() {
+    _queryController.dispose();
+    _minAmount.dispose();
+    _maxAmount.dispose();
+    _category.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant YazilimExpenseScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.report != widget.report) {
       _query = '';
+      _queryController.clear();
       _load();
     }
   }
@@ -112,6 +137,246 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
     return text.isEmpty ? '—' : text;
   }
 
+  DateTime? _day(dynamic value) {
+    final text = (value ?? '').toString();
+    if (text.length < 10) return null;
+    return DateTime.tryParse(text.substring(0, 10));
+  }
+
+  double? _amount(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final normalized = text.contains(',')
+        ? text.replaceAll('.', '').replaceAll(',', '.')
+        : text;
+    return double.tryParse(normalized);
+  }
+
+  List<Map<String, dynamic>> get _visibleExpenses {
+    final query = _query.trim().toLowerCase();
+    final min = _amount(_minAmount.text);
+    final max = _amount(_maxAmount.text);
+    final category = _category.text.trim().toLowerCase();
+    return _expenses.where((row) {
+      if (query.isNotEmpty) {
+        final hay = [
+          row['supplier_name'],
+          row['document_no'],
+          row['description'],
+          row['category'],
+          row['accounting_note'],
+        ].join(' ').toLowerCase();
+        if (!hay.contains(query)) return false;
+      }
+      final day = _day(row['document_date']);
+      if (_filterFrom != null) {
+        if (day == null || day.isBefore(_filterFrom!)) return false;
+      }
+      if (_filterTo != null) {
+        if (day == null || day.isAfter(_filterTo!)) return false;
+      }
+      final total = double.tryParse('${row['grand_total']}') ?? 0;
+      if (min != null && total < min) return false;
+      if (max != null && total > max) return false;
+      if (_payFilter == 'paid' && row['payment_status'] != 'paid') return false;
+      if (_payFilter == 'unpaid' && row['payment_status'] == 'paid') return false;
+      if (category.isNotEmpty &&
+          !(row['category'] ?? '').toString().toLowerCase().contains(category)) {
+        return false;
+      }
+      final note = (row['accounting_note'] ?? '').toString().trim();
+      if (_noteFilter == 'waiting' && note.isNotEmpty) return false;
+      if (_noteFilter == 'noted' && note.isEmpty) return false;
+      return true;
+    }).toList(growable: false);
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _query = '';
+      _queryController.clear();
+      _filterFrom = null;
+      _filterTo = null;
+      _payFilter = 'all';
+      _noteFilter = 'all';
+      _minAmount.clear();
+      _maxAmount.clear();
+      _category.clear();
+    });
+  }
+
+  Future<void> _pickFilterDate({required bool start}) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: (start ? _filterFrom : _filterTo) ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (start) {
+        _filterFrom = DateTime(picked.year, picked.month, picked.day);
+      } else {
+        _filterTo = DateTime(picked.year, picked.month, picked.day);
+      }
+    });
+  }
+
+  List<List<String>> _exportRows(List<Map<String, dynamic>> rows) {
+    return [
+      for (final row in rows)
+        [
+          _date(row['document_date']),
+          (row['supplier_name'] ?? '').toString(),
+          'Hizmet / Masraf',
+          (row['document_no'] ?? '').toString(),
+          row['payment_status'] == 'paid' ? 'Ödendi' : 'Ödenecek',
+          _date(row['due_date']),
+          _money(row['grand_total']),
+          (row['category'] ?? '').toString(),
+          (row['description'] ?? '').toString(),
+          (row['accounting_note'] ?? '').toString(),
+        ],
+    ];
+  }
+
+  static const _exportHeaders = [
+    'Tarih',
+    'Ad Soyad / Ünvan',
+    'Belge Türü',
+    'Fiş / Fatura No',
+    'Ödeme Durumu',
+    'Vade Tarihi',
+    'Tutar',
+    'Kategori',
+    'Açıklama',
+    'Muhasebe Notu',
+  ];
+
+  Future<void> _exportExcel() async {
+    final rows = _visibleExpenses;
+    if (rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aktarılacak gider yok.')),
+      );
+      return;
+    }
+    try {
+      final book = excel.Excel.createExcel();
+      final sheet = book.tables[book.getDefaultSheet()]!;
+      excel.CellValue textCell(Object? value) =>
+          excel.TextCellValue((value ?? '').toString());
+      sheet.appendRow([for (final header in _exportHeaders) textCell(header)]);
+      for (final row in _exportRows(rows)) {
+        sheet.appendRow([for (final cell in row) textCell(cell)]);
+      }
+      final total = rows.fold<double>(
+        0,
+        (sum, row) => sum + (double.tryParse('${row['grand_total']}') ?? 0),
+      );
+      sheet.appendRow([
+        textCell(''),
+        textCell(''),
+        textCell(''),
+        textCell(''),
+        textCell(''),
+        textCell('Genel Toplam'),
+        textCell(_money(total)),
+        textCell(''),
+        textCell(''),
+        textCell(''),
+      ]);
+      final bytes = book.encode();
+      if (bytes == null) throw Exception('Excel oluşturulamadı.');
+      final stamp = DateFormat('yyyyMMdd').format(DateTime.now());
+      await downloadExcelFile(bytes, 'giderler_$stamp.xlsx');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${rows.length} gider Excel olarak indirildi.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Excel aktarılamadı: $error')),
+      );
+    }
+  }
+
+  Future<void> _exportPdf() async {
+    final rows = _visibleExpenses;
+    if (rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aktarılacak gider yok.')),
+      );
+      return;
+    }
+    try {
+      final font = pw.Font.ttf(
+        await rootBundle.load('assets/fonts/noto_sans/NotoSans-Regular.ttf'),
+      );
+      final doc = pw.Document(
+        title: 'Giderler',
+        author: 'Microvise CRM',
+      );
+      final total = rows.fold<double>(
+        0,
+        (sum, row) => sum + (double.tryParse('${row['grand_total']}') ?? 0),
+      );
+      doc.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4.landscape,
+          margin: const pw.EdgeInsets.all(24),
+          theme: pw.ThemeData.withFont(base: font, bold: font),
+          header: (context) => pw.Padding(
+            padding: const pw.EdgeInsets.only(bottom: 10),
+            child: pw.Text(
+              'Microvise Yazılım · Giderler',
+              style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+            ),
+          ),
+          footer: (context) => pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Text(
+              'Sayfa ${context.pageNumber} / ${context.pagesCount}',
+              style: const pw.TextStyle(fontSize: 9),
+            ),
+          ),
+          build: (context) => [
+            pw.TableHelper.fromTextArray(
+              headers: _exportHeaders,
+              data: _exportRows(rows),
+              headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 8),
+              headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
+              cellAlignment: pw.Alignment.centerLeft,
+              cellAlignments: {6: pw.Alignment.centerRight},
+            ),
+            pw.SizedBox(height: 10),
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Text(
+                'Genel Toplam : ${_money(total)} TL · ${rows.length} kayıt',
+                style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      );
+      final bytes = await doc.save();
+      final stamp = DateFormat('yyyyMMdd').format(DateTime.now());
+      await downloadBinaryFile(bytes, 'giderler_$stamp.pdf', mimeType: 'application/pdf');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${rows.length} gider PDF olarak indirildi.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF aktarılamadı: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppPageLayout(
@@ -120,6 +385,16 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
           ? 'Hizmet ve masraf toplamları'
           : 'Alınan hizmet ve masraf',
       actions: [
+        if (!widget.report)
+          OutlinedButton(
+            onPressed: _loading ? null : _exportExcel,
+            child: const Text('Excel\'e Aktar'),
+          ),
+        if (!widget.report)
+          OutlinedButton(
+            onPressed: _loading ? null : _exportPdf,
+            child: const Text('PDF\'e Aktar'),
+          ),
         if (!widget.report)
           OutlinedButton(
             onPressed: () => context.go('/yazilim/gider-rapor'),
@@ -151,16 +426,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
   }
 
   Widget _listBody() {
-    final query = _query.trim().toLowerCase();
-    final rows = _expenses.where((row) {
-      if (query.isEmpty) return true;
-      final hay = [
-        row['supplier_name'],
-        row['document_no'],
-        row['description'],
-      ].join(' ').toLowerCase();
-      return hay.contains(query);
-    }).toList(growable: false);
+    final rows = _visibleExpenses;
     final total = rows.fold<double>(
       0,
       (sum, row) => sum + (double.tryParse('${row['grand_total']}') ?? 0),
@@ -171,6 +437,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
           children: [
             Expanded(
               child: TextField(
+                controller: _queryController,
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.search, size: 18),
                   hintText: 'Belge no yada mal/hizmet veren ara',
@@ -180,8 +447,126 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
                 onChanged: (value) => setState(() => _query = value),
               ),
             ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: () => setState(() => _detailOpen = !_detailOpen),
+              child: Text(_detailOpen ? 'Filtreyi Gizle' : 'Detaylı Arama'),
+            ),
           ],
         ),
+        if (_detailOpen) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton(
+                onPressed: () => _pickFilterDate(start: true),
+                child: Text(
+                  _filterFrom == null
+                      ? 'Fatura tarihi başlangıç'
+                      : 'Başlangıç ${_date(_filterFrom!.toIso8601String())}',
+                ),
+              ),
+              OutlinedButton(
+                onPressed: () => _pickFilterDate(start: false),
+                child: Text(
+                  _filterTo == null
+                      ? 'Fatura tarihi bitiş'
+                      : 'Bitiş ${_date(_filterTo!.toIso8601String())}',
+                ),
+              ),
+              SizedBox(
+                width: 120,
+                child: TextField(
+                  controller: _minAmount,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Min tutar',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              SizedBox(
+                width: 120,
+                child: TextField(
+                  controller: _maxAmount,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Max tutar',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              SizedBox(
+                width: 150,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('pay-$_payFilter'),
+                  initialValue: _payFilter,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Ödeme durumu',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('Hepsi')),
+                    DropdownMenuItem(value: 'paid', child: Text('Ödendi')),
+                    DropdownMenuItem(value: 'unpaid', child: Text('Ödenecek')),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _payFilter = value);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('note-$_noteFilter'),
+                  initialValue: _noteFilter,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Muhasebe notu',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('Hepsi')),
+                    DropdownMenuItem(value: 'waiting', child: Text('İşlem bekliyor')),
+                    DropdownMenuItem(value: 'noted', child: Text('Notu var')),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _noteFilter = value);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: _category,
+                  decoration: const InputDecoration(
+                    labelText: 'Kategori',
+                    hintText: 'Anahtar kelime',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              TextButton(
+                onPressed: _clearFilters,
+                child: const Text('Temizle'),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         Expanded(
           child: YazilimLogoTable(
@@ -225,7 +610,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
             footer: Align(
               alignment: Alignment.centerRight,
               child: Text(
-                'Genel Toplam : ${_money(total)} TL',
+                'Genel Toplam : ${_money(total)} TL · ${rows.length} kayıt',
                 style: GoogleFonts.inter(fontWeight: FontWeight.w700),
               ),
             ),

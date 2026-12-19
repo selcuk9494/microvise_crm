@@ -268,24 +268,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     };
   }
 
-  String get _subtitle {
-    return switch (widget.section) {
-      'sanal_pos' =>
-        'Ödeme linkleri. Tahsil edilen tutar İptal ile karta döner.',
-      'tahsilat' => 'Kuveyt Türk ile tahsil edilen ödemeler.',
-      _ => _mode == 'live'
-          ? 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir'
-          : 'Türkiye şirketi · Kıbrıs e-faturası ayrıca yüklenir · test',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final money = NumberFormat.currency(locale: 'tr_TR', symbol: '₺');
     final base = Theme.of(context);
+    final dark = base.brightness == Brightness.dark;
     final inter = GoogleFonts.interTextTheme(base.textTheme).apply(
       bodyColor: _Erp.text,
-      displayColor: _Erp.text,
+      displayColor: dark ? Colors.white : _Erp.text,
     );
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(8),
@@ -300,7 +290,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           isDense: true,
           filled: true,
           fillColor: _Erp.surface,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           hintStyle: GoogleFonts.inter(fontSize: 13, color: _Erp.muted),
           border: fieldBorder,
           enabledBorder: fieldBorder,
@@ -329,18 +319,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         ),
       ),
       child: AppPageLayout(
-      title: _title,
-      subtitle: _subtitle,
-      compactHeader: false,
-      actions: [
-        if (widget.section == 'acik' && !_loading && _error == null)
-          _invoiceHeaderTotals(_visibleInvoices),
-        if (widget.section == 'fatura' || widget.section == 'acik')
-          FilledButton(
-            onPressed: _loading ? null : _openNewInvoice,
-            child: const Text('Fatura kes'),
-          ),
-      ],
+      title: '',
+      compactHeader: true,
+      showHeader: false,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
@@ -429,13 +410,36 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _mode == 'live' ? _title : '$_title · test',
+                style: GoogleFonts.inter(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: _Erp.text,
+                ),
+              ),
+            ),
+            if (widget.section == 'acik') _invoiceHeaderTotals(invoices),
+            if (widget.section == 'fatura' || widget.section == 'acik') ...[
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _loading ? null : _openNewInvoice,
+                child: const Text('Fatura kes'),
+              ),
+            ],
+          ],
+        ),
+        const Gap(6),
         _invoiceFilterBar(),
-        const Gap(10),
+        const Gap(6),
         _logoFlowBanner(),
-        const Gap(10),
+        const Gap(6),
         Expanded(
           child: _erpSheet(
-            rowHeight: 48,
+            rowHeight: 40,
             headerColor: const Color(0xFFF8FAFC),
             rowFills: [
               for (var i = 0; i < slice.length; i++) _invoiceRowFill(slice[i], i),
@@ -540,7 +544,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     Widget group(String label, Map<String, double> values, Map<String, double> tl) {
       final lines = codes.isEmpty ? const ['TRY'] : codes;
       return SizedBox(
-        width: 168,
+        width: 148,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
@@ -564,7 +568,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   color: _Erp.text,
-                  height: 1.2,
+                  height: 1.05,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -573,10 +577,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   '${lira.format(tl[code])} ₺',
                   textAlign: TextAlign.end,
                   style: GoogleFonts.inter(
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: const Color(0xFF3B82F6),
-                    height: 1.15,
+                    height: 1.05,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -590,10 +594,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       padding: const EdgeInsets.only(right: 8),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 14, right: 16),
+            padding: const EdgeInsets.only(right: 12),
             child: Text(
               '${invoices.length} fatura',
               style: GoogleFonts.inter(
@@ -604,7 +608,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
           ),
           group('Toplam', totals, totalTl),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           group('Kalan', remaining, remainingTl),
         ],
       ),
@@ -615,7 +619,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
         child: Column(
           children: [
             Row(
@@ -686,11 +690,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
               ],
             ),
-            const Gap(8),
+            const Gap(4),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.end,
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 6,
               children: [
             _erpDateField('Fatura tarihi (başlangıç)', _invoiceFromDraft, () {
               _pickInvoiceDate(start: true);
@@ -799,11 +803,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             onTap: enabled ? action : null,
             borderRadius: BorderRadius.circular(10),
             child: SizedBox(
-              width: 40,
-              height: 40,
+              width: 32,
+              height: 32,
               child: Icon(
                 glyph,
-                size: 22,
+                size: 18,
                 color: enabled ? color : color.withValues(alpha: 0.72),
               ),
             ),
@@ -1035,8 +1039,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return Row(
       children: [
         Container(
-          width: 26,
-          height: 26,
+          width: 22,
+          height: 22,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: hue.withValues(alpha: 0.16),
@@ -1171,8 +1175,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             tooltip: 'Diğer',
             padding: EdgeInsets.zero,
             child: Container(
-              width: 30,
-              height: 30,
+              width: 26,
+              height: 26,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: const Color(0xFFF1F5F9),
@@ -1625,11 +1629,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text(
+          _title,
+          style: GoogleFonts.inter(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: _Erp.text,
+          ),
+        ),
+        const Gap(6),
         _paymentFilterBar(canAct),
-        const Gap(12),
+        const Gap(6),
         Expanded(
           child: _erpSheet(
-            rowHeight: 48,
+            rowHeight: 40,
             headerColor: const Color(0xFFF8FAFC),
             rowFills: _zebra(slice.length),
             columns: const [
@@ -1681,7 +1694,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return DecoratedBox(
       decoration: _erpPanel(),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
         child: Column(
           children: [
             Row(
@@ -1733,7 +1746,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ],
               ],
             ),
-            const Gap(8),
+            const Gap(4),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -1838,7 +1851,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       style: OutlinedButton.styleFrom(
         foregroundColor: color,
         backgroundColor: wash,
-        minimumSize: const Size(0, 30),
+        minimumSize: const Size(0, 26),
         padding: const EdgeInsets.symmetric(horizontal: 10),
         side: BorderSide(color: line),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -2005,7 +2018,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 }
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
-                    height: header ? 34 : rowHeight,
+                    height: header ? 28 : rowHeight,
                     child: Row(
                       children: [
                         for (var i = 0; i < columns.length; i++)
@@ -2153,7 +2166,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       hintStyle: GoogleFonts.inter(fontSize: 13, color: _Erp.muted),
       suffixIcon: suffix,
       suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
@@ -2175,7 +2188,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               height: 1.25,
             ),
           ),
-          const Gap(4),
+          const Gap(2),
           child,
         ],
       );
@@ -2290,7 +2303,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
     );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: _Erp.border)),
       ),
@@ -2557,10 +2570,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   Widget _logoFlowBanner() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Row(
@@ -2568,7 +2581,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           Expanded(
             child: Text(
               'Fatura kesilir. Müşteri ödeyince Logo’ya otomatik veya E-Fatura / Logo ekranından elle gönderilir. Logo numarası, ETTN ve GİB durumu oradan alınır. Açık fatura aktarılmaz.',
-              style: GoogleFonts.inter(fontSize: 12.5, height: 1.35, color: _Erp.secondary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(fontSize: 12, height: 1.2, color: _Erp.secondary),
             ),
           ),
           const SizedBox(width: 10),

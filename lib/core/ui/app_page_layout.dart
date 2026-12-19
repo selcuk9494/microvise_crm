@@ -12,6 +12,7 @@ class AppPageLayout extends StatefulWidget {
     this.leading,
     this.actions,
     this.compactHeader = false,
+    this.showHeader = true,
   });
 
   final String title;
@@ -22,6 +23,7 @@ class AppPageLayout extends StatefulWidget {
   final Widget? leading;
   final List<Widget>? actions;
   final bool compactHeader;
+  final bool showHeader;
 
   @override
   State<AppPageLayout> createState() => _AppPageLayoutState();
@@ -96,6 +98,7 @@ class _AppPageLayoutState extends State<AppPageLayout> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (widget.showHeader)
                 Container(
                   width: double.infinity,
                   decoration: BoxDecoration(
@@ -179,6 +182,7 @@ class _AppPageLayoutState extends State<AppPageLayout> {
             decoration: AppTheme.pageCanvas,
             child: Column(
               children: [
+                if (widget.showHeader)
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onVerticalDragUpdate: (details) =>
