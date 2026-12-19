@@ -26,6 +26,21 @@ import 'akinsoft_bridge.dart';
 import 'e_invoice_screen.dart';
 
 const _invoiceCurrencies = ['TRY', 'USD', 'EUR', 'GBP'];
+
+bool _lightInvoiceForm(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.light;
+
+Color _invoiceSurface(BuildContext context) =>
+    _lightInvoiceForm(context) ? Colors.white : AppTheme.surface;
+
+Color _invoiceMuted(BuildContext context) =>
+    _lightInvoiceForm(context) ? const Color(0xFFF8FAFC) : AppTheme.surfaceMuted;
+
+Color _invoiceBorder(BuildContext context) =>
+    _lightInvoiceForm(context) ? const Color(0xFFE2E8F0) : AppTheme.border;
+
+Color _invoiceSoftText(BuildContext context) =>
+    _lightInvoiceForm(context) ? const Color(0xFF64748B) : AppTheme.textSoft;
 const _unitOptions = ['Adet', 'Kg', 'Lt', 'Mt', 'Saat'];
 
 String _currencyLabel(String code) {
@@ -1008,7 +1023,18 @@ class _EInvoiceFormScreenState extends ConsumerState<EInvoiceFormScreen> {
     );
     return Theme(
       data: base.copyWith(
+        brightness: Brightness.light,
         scaffoldBackgroundColor: const Color(0xFFF4F6F9),
+        canvasColor: Colors.white,
+        cardTheme: const CardThemeData(
+          color: Colors.white,
+          elevation: 0,
+          margin: EdgeInsets.zero,
+        ),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF1D4ED8),
+          brightness: Brightness.light,
+        ),
         textTheme: inter,
         appBarTheme: AppBarTheme(
           backgroundColor: Colors.white,
@@ -1677,8 +1703,8 @@ class _AddressInfoPanel extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: AppTheme.surfaceMuted,
-        border: Border(left: BorderSide(color: AppTheme.border)),
+        color: _invoiceMuted(context),
+        border: Border(left: BorderSide(color: _invoiceBorder(context))),
       ),
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -1724,9 +1750,9 @@ class _AddressBox extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: _invoiceSurface(context),
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-        border: Border.all(color: AppTheme.border),
+        border: Border.all(color: _invoiceBorder(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1814,11 +1840,9 @@ class _DesktopItemsTable extends StatelessWidget {
                       padding: EdgeInsets.all(18),
                       child: LinearProgressIndicator(),
                     ),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 1160),
-                      child: Column(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final table = Column(
                         children: [
                           _InvoiceTableHeader(
                             pricesIncludeVat: pricesIncludeVat,
@@ -1837,8 +1861,22 @@ class _DesktopItemsTable extends StatelessWidget {
                               onRemove: () => onRemove(i),
                             ),
                         ],
-                      ),
-                    ),
+                      );
+                      if (erp) {
+                        return FittedBox(
+                          fit: BoxFit.fitWidth,
+                          alignment: Alignment.topLeft,
+                          child: SizedBox(width: 1086, child: table),
+                        );
+                      }
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 1160),
+                          child: table,
+                        ),
+                      );
+                    },
                   ),
                 ],
               );
@@ -1863,12 +1901,12 @@ class _SectionTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppTheme.primary : AppTheme.textSoft;
+    final color = selected ? AppTheme.primary : _invoiceSoftText(context);
     return Container(
       margin: const EdgeInsets.only(left: 12),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
-        color: selected ? color : AppTheme.surfaceMuted,
+        color: selected ? color : _invoiceMuted(context),
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       ),
       child: Row(
@@ -1938,7 +1976,7 @@ class _HeaderCell extends StatelessWidget {
           label,
           style: Theme.of(
             context,
-          ).textTheme.labelLarge?.copyWith(color: AppTheme.textSoft),
+          ).textTheme.labelLarge?.copyWith(color: _invoiceSoftText(context)),
         ),
       ),
     );
@@ -1978,7 +2016,7 @@ class _InvoiceTableRow extends StatelessWidget {
     final taxRate = _taxInitialValue(item.taxRate, taxRates);
     return Container(
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppTheme.border)),
+        border: Border(bottom: BorderSide(color: _invoiceBorder(context))),
       ),
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -2678,9 +2716,9 @@ class _ItemEditor extends StatelessWidget {
 
         return DecoratedBox(
           decoration: BoxDecoration(
-            color: AppTheme.surfaceMuted,
+            color: _invoiceMuted(context),
             borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-            border: Border.all(color: AppTheme.border),
+            border: Border.all(color: _invoiceBorder(context)),
           ),
           child: Padding(
             padding: EdgeInsets.all(compact ? 10 : 12),
@@ -2819,7 +2857,7 @@ class _IssueKindChips extends StatelessWidget {
           'Listeye ekle',
           style: Theme.of(
             context,
-          ).textTheme.labelMedium?.copyWith(color: AppTheme.textSoft),
+          ).textTheme.labelMedium?.copyWith(color: _invoiceSoftText(context)),
         ),
         FilterChip(
           visualDensity: VisualDensity.compact,
@@ -2858,9 +2896,9 @@ class _LineTotal extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 12, vertical: dense ? 7 : 9),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: _invoiceSurface(context),
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-        border: Border.all(color: AppTheme.border),
+        border: Border.all(color: _invoiceBorder(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2934,7 +2972,7 @@ class _MobileItemsCard extends StatelessWidget {
                 '${items.length}',
                 style: Theme.of(
                   context,
-                ).textTheme.labelLarge?.copyWith(color: AppTheme.textMuted),
+                ).textTheme.labelLarge?.copyWith(color: _invoiceSoftText(context)),
               ),
             ],
           ),
@@ -3027,7 +3065,7 @@ class _MobileSaveBar extends StatelessWidget {
     );
     return Material(
       elevation: 8,
-      color: AppTheme.surface,
+      color: _invoiceSurface(context),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -3059,7 +3097,7 @@ class _MobileSaveBar extends StatelessWidget {
                         Text(
                           'Toplam',
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: AppTheme.textMuted),
+                              ?.copyWith(color: _invoiceSoftText(context)),
                         ),
                         Text(
                           money.format(grandTotal),

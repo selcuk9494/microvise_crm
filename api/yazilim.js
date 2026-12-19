@@ -1434,7 +1434,14 @@ async function handleCrm(req, res) {
       });
     }
     if (view === 'e_fatura') {
-      return ok(req, res, { invoices: await listEinvoices() });
+      const config = logoConfig();
+      return ok(req, res, {
+        invoices: await listEinvoices(),
+        logo: {
+          configured: Boolean(config),
+          mode: !config ? 'yok' : /test/i.test(config.baseUrl) ? 'test' : 'canli',
+        },
+      });
     }
     if (view === 'resmi' || view === 'aylik_rapor') {
       const now = new Date();
@@ -2081,6 +2088,52 @@ async function handleCrm(req, res) {
     if (result && result.error) return badRequest(req, res, result.error);
     const refreshed = await refreshLogoStatus(invoiceId);
     return ok(req, res, { ok: true, logo: result, status: refreshed });
+  }
+  if (action === 'logo_refresh') {
+    if (!logoConfig()) return badRequest(req, res, 'Logo İşbaşı bağlantısı yok.');
+    const invoiceId = String(body.invoiceId || body.id || '').trim();
+    if (invoiceId) {
+      const refreshed = await refreshLogoStatus(invoiceId);
+      return ok(req, res, { ok: true, status: refreshed });
+    }
+    const pending = await query(
+      `
+        select id
+        from public.yazilim_invoices
+        where is_active = true
+          and logo_invoice_id is not null
+        order by logo_synced_at desc nulls last
+        limit 80
+      `,
+    );
+    for (const row of pending.rows) {
+      try {
+        await refreshLogoStatus(row.id);
+      } catch (error) {
+        console.error('Logo durum', error && error.message ? error.message : error);
+      }
+    }
+    return ok(req, res, { ok: true, count: pending.rows.length });
+  }
+  if (action === 'logo_sync_pending') {
+    if (!logoConfig()) return badRequest(req, res, 'Logo İşbaşı bağlantısı yok.');
+    const pending = await query(
+      `
+        select id
+        from public.yazilim_invoices
+        where is_active = true
+          and status = 'paid'
+          and logo_invoice_id is null
+        order by invoice_date, created_at
+        limit 40
+      `,
+    );
+    const results = [];
+    for (const row of pending.rows) {
+      const result = await syncPaidInvoice(row.id);
+      results.push({ id: row.id, ...(result || {}) });
+    }
+    return ok(req, res, { ok: true, results });
   }
   if (action === 'gider_save') {
     try {

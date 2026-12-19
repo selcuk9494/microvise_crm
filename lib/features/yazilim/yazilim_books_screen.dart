@@ -35,12 +35,23 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant YazilimBooksScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.section != widget.section) {
+      _moneyTab = 'kasa';
+      _moneyQuery = '';
+      _closedBanks.clear();
+      _load();
+    }
+  }
+
   String get _title {
     switch (widget.section) {
       case 'stok':
         return 'Stok ve hizmet';
       case 'e_fatura':
-        return 'E-Fatura';
+        return 'E-Fatura / Logo';
       case 'resmi':
         return 'Resmi ödemeler';
       case 'aylik_rapor':
@@ -55,7 +66,7 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
       case 'stok':
         return 'Yalnız Microvise Yazılım kartları. Kıbrıs stoku ayrıdır.';
       case 'e_fatura':
-        return 'Türkiye e-Arşiv / e-Fatura. Kıbrıs Innovation faturaları burada yoktur.';
+        return 'Kesilen fatura ödenince Logo’ya gider. Logo’daki numara ve GİB durumu buraya alınır.';
       case 'resmi':
         return 'SGK, Bağ-Kur, vergi ve personel. Ödeme kasa veya bankadan işlenir.';
       case 'aylik_rapor':
@@ -214,6 +225,18 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
             color: const Color(0xFFC62828),
             onPressed: _addPayroll,
           ),
+        if (widget.section == 'e_fatura')
+          YazilimLogoButton(
+            label: 'Logo durumunu al',
+            color: const Color(0xFF5E35B1),
+            onPressed: () => _logoAction('logo_refresh'),
+          ),
+        if (widget.section == 'e_fatura')
+          YazilimLogoButton(
+            label: 'Bekleyenleri aktar',
+            color: const Color(0xFFC62828),
+            onPressed: () => _logoAction('logo_sync_pending'),
+          ),
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -349,7 +372,7 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
               children: [
                 for (final entry in bankGroups.entries) ...[
                   SizedBox(
-                    height: 82,
+                    height: 88,
                     child: YazilimLogoTable(
                     emptyText: 'Kayıt bulunamadı',
                     columns: const [
@@ -399,7 +422,7 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
                     Padding(
                       padding: const EdgeInsets.only(left: 28, bottom: 12),
                       child: SizedBox(
-                        height: 46.0 + (entry.value.length * 42),
+                        height: 52.0 + (entry.value.length * 42),
                         child: YazilimLogoTable(
                           emptyText: 'Kayıt bulunamadı',
                           columns: const [
@@ -537,47 +560,169 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
     );
   }
 
+  Future<void> _logoAction(String action, [String? invoiceId]) async {
+    final api = ref.read(apiClientProvider);
+    if (api == null) return;
+    try {
+      await api.postJson(
+        '/yazilim',
+        queryParameters: {'action': action},
+        body: {
+          'invoiceId': ?invoiceId,
+        },
+        timeout: const Duration(seconds: 55),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            action == 'logo_refresh'
+                ? 'Logo durumu alındı.'
+                : 'Logo aktarımı denendi.',
+          ),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Logo işlemi yapılamadı: $error')),
+      );
+    }
+  }
+
+  String _logoLabel(Map<String, dynamic> row) {
+    if ((row['logo_error'] ?? '').toString().isNotEmpty) return 'Hata';
+    if ((row['logo_invoice_number'] ?? '').toString().isNotEmpty) {
+      return (row['logo_status'] ?? 'Aktarıldı').toString();
+    }
+    if ((row['status'] ?? '').toString() == 'paid') return 'Aktarım bekliyor';
+    return 'Ödeme bekliyor';
+  }
+
   Widget _einvoiceBody() {
     final invoices = _maps(_data['invoices']);
+    final logo = _data['logo'] is Map
+        ? Map<String, dynamic>.from(_data['logo'] as Map)
+        : <String, dynamic>{};
+    final paid = invoices.where((row) => row['status'] == 'paid').length;
+    final sent = invoices
+        .where((row) => (row['logo_invoice_number'] ?? '').toString().isNotEmpty)
+        .length;
+    final waiting = invoices
+        .where((row) =>
+            row['status'] == 'paid' &&
+            (row['logo_invoice_number'] ?? '').toString().isEmpty)
+        .length;
+    final errors = invoices
+        .where((row) => (row['logo_error'] ?? '').toString().isNotEmpty)
+        .length;
+    final mode = (logo['mode'] ?? 'yok').toString();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'GİB gönderimi şimdilik Logo İşbaşı üzerinden sürer. Bu liste yalnız Türkiye Yazılım belgeleridir.',
-          style: GoogleFonts.inter(color: const Color(0xFF64748B)),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _logoStat(
+              'Bağlantı',
+              mode == 'canli'
+                  ? 'Canlı Logo'
+                  : mode == 'test'
+                      ? 'Test Logo'
+                      : 'Bağlantı yok',
+            ),
+            _logoStat('Ödenen', '$paid'),
+            _logoStat('Logo’ya giden', '$sent'),
+            _logoStat('Bekleyen', '$waiting'),
+            _logoStat('Hata', '$errors'),
+          ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
+        Text(
+          '1) Yazılım’da fatura kesilir. 2) Müşteri ödeyince fatura otomatik Logo İşbaşı’na e-Arşiv istisna, KDV 0 ve VKN 2222222222 olarak gider. 3) Logo numarası, ETTN ve GİB durumu bu listeye alınır. GİB’e asıl gönderim Logo’da kalır. Açık fatura aktarılmaz. İade olursa Logo kaydı geri alınmaya çalışılır.',
+          style: GoogleFonts.inter(color: const Color(0xFF4B5563), height: 1.4),
+        ),
+        const SizedBox(height: 10),
         Expanded(
           child: YazilimLogoTable(
             emptyText: 'Kayıt bulunamadı',
             columns: const [
-              YazilimLogoColumn('Fatura Numarası', width: 150),
-              YazilimLogoColumn('Müşteri', width: 240),
-              YazilimLogoColumn('Tarih', width: 110),
-              YazilimLogoColumn('Tutar', width: 130, align: TextAlign.right),
-              YazilimLogoColumn('Durum', width: 100),
-              YazilimLogoColumn('Logo No', width: 160),
-              YazilimLogoColumn('Logo Durum', width: 180),
+              YazilimLogoColumn('İşlemler', width: 150),
+              YazilimLogoColumn('Fatura Numarası', width: 140),
+              YazilimLogoColumn('Müşteri', width: 200),
+              YazilimLogoColumn('Tarih', width: 100),
+              YazilimLogoColumn('Tutar', width: 110, align: TextAlign.right),
+              YazilimLogoColumn('Durum', width: 90),
+              YazilimLogoColumn('Logo No', width: 130),
+              YazilimLogoColumn('ETTN', width: 150),
+              YazilimLogoColumn('Logo Durum', width: 140),
             ],
             rows: [
               for (final row in invoices)
                 [
+                  row['status'] == 'paid'
+                      ? InkWell(
+                          onTap: () => _logoAction(
+                            (row['logo_invoice_number'] ?? '').toString().isEmpty
+                                ? 'logo_sync'
+                                : 'logo_refresh',
+                            '${row['id']}',
+                          ),
+                          child: Text(
+                            (row['logo_invoice_number'] ?? '').toString().isEmpty
+                                ? 'Aktar'
+                                : 'Durum al',
+                            style: GoogleFonts.inter(
+                              color: const Color(0xFF5E35B1),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : const Text('Ödeme bekliyor'),
                   Text((row['invoice_number'] ?? '').toString()),
                   Text((row['customer_name'] ?? '').toString()),
                   Text(_date(row['invoice_date'])),
                   Text('${_money(row['grand_total'])} ${row['currency'] == 'TRY' ? 'TL' : row['currency']}'),
-                  Text((row['status'] ?? '').toString()),
+                  Text(
+                    row['status'] == 'paid'
+                        ? 'Ödendi'
+                        : row['status'] == 'partial'
+                            ? 'Kısmi'
+                            : 'Açık',
+                  ),
                   Text((row['logo_invoice_number'] ?? '—').toString()),
+                  Text((row['logo_ettn'] ?? '—').toString()),
                   Text(
                     (row['logo_error'] ?? '').toString().isNotEmpty
-                        ? 'Logo hata'
-                        : (row['logo_status'] ?? '—').toString(),
+                        ? (row['logo_error'] ?? '').toString()
+                        : _logoLabel(row),
                   ),
                 ],
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _logoStat(String label, String value) {
+    return Container(
+      width: 150,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: GoogleFonts.inter(fontSize: 12, color: const Color(0xFF6B7280))),
+          const SizedBox(height: 4),
+          Text(value, style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16)),
+        ],
+      ),
     );
   }
 
@@ -677,7 +822,9 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
           style: GoogleFonts.inter(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
-        Text('Dönem ${report['period'] ?? ''} · ${report['company'] ?? ''} · ${report['country'] ?? ''}'),
+        Text(
+          'Dönem ${report['period'] ?? '$_year-${_month.toString().padLeft(2, '0')}'} · ${report['company'] ?? 'Microvise Yazılım'} · ${report['country'] ?? 'Türkiye'}',
+        ),
         const SizedBox(height: 12),
         SizedBox(
           height: 220,

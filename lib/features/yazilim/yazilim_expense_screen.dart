@@ -32,6 +32,15 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant YazilimExpenseScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.report != widget.report) {
+      _query = '';
+      _load();
+    }
+  }
+
   Future<void> _load() async {
     final api = ref.read(apiClientProvider);
     if (api == null) {

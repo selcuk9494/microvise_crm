@@ -68,23 +68,26 @@ class YazilimLogoTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tableWidth = columns.fold<double>(0, (sum, column) => sum + column.width);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: tableWidth,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : columns.fold<double>(0, (sum, column) => sum + column.width);
+        final raw = columns.fold<double>(0, (sum, column) => sum + column.width);
+        final scale = raw <= 0 ? 1.0 : available / raw;
+        final widths = [for (final column in columns) column.width * scale];
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
                 child: Column(
                   children: [
-                    _header(),
+                    _header(widths),
                     Expanded(
                       child: rows.isEmpty
                           ? Center(
@@ -95,40 +98,40 @@ class YazilimLogoTable extends StatelessWidget {
                             )
                           : ListView.builder(
                               itemCount: rows.length,
-                              itemBuilder: (context, index) => _row(rows[index], index),
+                              itemBuilder: (context, index) => _row(rows[index], index, widths),
                             ),
                     ),
                   ],
                 ),
               ),
-            ),
+              if (footer != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
+                  ),
+                  child: footer,
+                ),
+            ],
           ),
-          if (footer != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF8FAFC),
-                border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
-              ),
-              child: footer,
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _header() {
+  Widget _header(List<double> widths) {
     return Container(
-      height: 38,
+      height: 44,
       color: const Color(0xFFF3F4F6),
       child: Row(
         children: [
-          for (final column in columns)
+          for (var i = 0; i < columns.length; i++)
             Container(
-              width: column.width,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: column.align == TextAlign.right
+              width: widths[i],
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              alignment: columns[i].align == TextAlign.right
                   ? Alignment.centerRight
                   : Alignment.centerLeft,
               decoration: const BoxDecoration(
@@ -138,9 +141,11 @@ class YazilimLogoTable extends StatelessWidget {
                 ),
               ),
               child: Text(
-                column.label,
+                columns[i].label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.inter(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: const Color(0xFF374151),
                 ),
@@ -151,7 +156,7 @@ class YazilimLogoTable extends StatelessWidget {
     );
   }
 
-  Widget _row(List<Widget> cells, int index) {
+  Widget _row(List<Widget> cells, int index, List<double> widths) {
     return Container(
       height: 40,
       color: index.isEven ? Colors.white : const Color(0xFFF9FAFB),
@@ -159,8 +164,8 @@ class YazilimLogoTable extends StatelessWidget {
         children: [
           for (var i = 0; i < columns.length; i++)
             Container(
-              width: columns[i].width,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              width: widths[i],
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               alignment: columns[i].align == TextAlign.right
                   ? Alignment.centerRight
                   : Alignment.centerLeft,
@@ -173,6 +178,7 @@ class YazilimLogoTable extends StatelessWidget {
               child: DefaultTextStyle(
                 style: GoogleFonts.inter(fontSize: 12.5, color: const Color(0xFF111827)),
                 overflow: TextOverflow.ellipsis,
+                maxLines: 1,
                 child: i < cells.length ? cells[i] : const SizedBox.shrink(),
               ),
             ),

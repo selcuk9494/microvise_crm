@@ -358,13 +358,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             GoRoute(
               path: 'gider',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimExpenseScreen(),
+                child: YazilimExpenseScreen(key: ValueKey('gider')),
               ),
             ),
             GoRoute(
               path: 'gider-rapor',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimExpenseScreen(report: true),
+                child: YazilimExpenseScreen(key: ValueKey('gider-rapor'), report: true),
               ),
             ),
             GoRoute(
@@ -384,31 +384,31 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             GoRoute(
               path: 'para',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimBooksScreen(section: 'para'),
+                child: YazilimBooksScreen(key: ValueKey('para'), section: 'para'),
               ),
             ),
             GoRoute(
               path: 'stok',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimBooksScreen(section: 'stok'),
+                child: YazilimBooksScreen(key: ValueKey('stok'), section: 'stok'),
               ),
             ),
             GoRoute(
               path: 'e-fatura',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimBooksScreen(section: 'e_fatura'),
+                child: YazilimBooksScreen(key: ValueKey('e_fatura'), section: 'e_fatura'),
               ),
             ),
             GoRoute(
               path: 'resmi',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimBooksScreen(section: 'resmi'),
+                child: YazilimBooksScreen(key: ValueKey('resmi'), section: 'resmi'),
               ),
             ),
             GoRoute(
               path: 'aylik-rapor',
               pageBuilder: (context, state) => const NoTransitionPage(
-                child: YazilimBooksScreen(section: 'aylik_rapor'),
+                child: YazilimBooksScreen(key: ValueKey('aylik_rapor'), section: 'aylik_rapor'),
               ),
             ),
           ],

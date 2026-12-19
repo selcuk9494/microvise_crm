@@ -430,7 +430,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
-        const Gap(12),
+        const Gap(10),
+        _logoFlowBanner(),
+        const Gap(10),
         Expanded(
           child: _erpSheet(
             rowHeight: 48,
@@ -450,7 +452,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 'Kalan',
                 'Durum',
                 'Gönderim',
-                'E-fatura',
+                'Logo',
                 'İşlem',
               ])
                 Text(
@@ -467,17 +469,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ],
             columns: const [
               _ErpColumn('', 40),
-              _ErpColumn('Fatura No', 118),
-              _ErpColumn('Cari', 220, flex: 3, minWidth: 176),
-              _ErpColumn('Tarih', 92),
-              _ErpColumn('Açıklama', 96, flex: 1, minWidth: 64),
-              _ErpColumn('Etiket', 88, minWidth: 72),
-              _ErpColumn('Toplam', 128, end: true),
-              _ErpColumn('Kalan', 128, end: true),
-              _ErpColumn('Durum', 78),
-              _ErpColumn('Gönderim', 122),
-              _ErpColumn('E-fatura', 92),
-              _ErpColumn('İşlem', 168),
+              _ErpColumn('Fatura No', 124, minWidth: 118),
+              _ErpColumn('Cari', 200, flex: 3, minWidth: 132),
+              _ErpColumn('Tarih', 88, minWidth: 80),
+              _ErpColumn('Açıklama', 80, flex: 1, minWidth: 48),
+              _ErpColumn('Etiket', 80, minWidth: 60),
+              _ErpColumn('Toplam', 118, end: true, minWidth: 104),
+              _ErpColumn('Kalan', 118, end: true, minWidth: 104),
+              _ErpColumn('Durum', 72, minWidth: 64),
+              _ErpColumn('Gönderim', 108, minWidth: 96),
+              _ErpColumn('Logo', 112, minWidth: 96),
+              _ErpColumn('İşlem', 132, minWidth: 108),
             ],
             rows: [
               for (final invoice in slice) _invoiceCells(invoice, money),
@@ -1079,7 +1081,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final open = total - paid;
     final status = (invoice['status'] ?? '').toString();
     final passive = invoice['is_active'] == false;
-    final hasPdf = _hasPdf(invoice);
     final when = _invoiceDate(invoice);
     final canPay = open > 0.009;
     final description = (invoice['description'] ?? '').toString().trim();
@@ -1127,9 +1128,25 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       sent
           ? _erpBadge('Gönderildi', 'success')
           : _erpBadge('Gönderilmedi', 'wait'),
-      hasPdf
-          ? _erpBadge('E-fatura', 'success')
-          : _erpBadge('Yok', 'neutral'),
+      InkWell(
+        onTap: () => context.go('/yazilim/e-fatura'),
+        child: _erpBadge(
+          (invoice['logo_error'] ?? '').toString().isNotEmpty
+              ? 'Logo hata'
+              : (invoice['logo_invoice_number'] ?? '').toString().isNotEmpty
+                  ? 'Aktarıldı'
+                  : invoice['status'] == 'paid'
+                      ? 'Logo bekliyor'
+                      : 'Ödeme bekliyor',
+          (invoice['logo_error'] ?? '').toString().isNotEmpty
+              ? 'danger'
+              : (invoice['logo_invoice_number'] ?? '').toString().isNotEmpty
+                  ? 'success'
+                  : invoice['status'] == 'paid'
+                      ? 'wait'
+                      : 'neutral',
+        ),
+      ),
       Row(
         children: [
           if (!passive)
@@ -1184,14 +1201,21 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   _editInvoiceTag(invoice);
                 case 'logo':
                   _syncLogo(invoice);
+                case 'logo_status':
+                  _refreshLogo(invoice);
               }
             },
             itemBuilder: (context) => [
               const PopupMenuItem(value: 'tag', child: Text('Etiket')),
               const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
               const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
-              if ((invoice['status'] ?? '').toString() == 'paid')
+              if ((invoice['status'] ?? '').toString() == 'paid' &&
+                  (invoice['logo_invoice_number'] ?? '').toString().isEmpty)
                 const PopupMenuItem(value: 'logo', child: Text('Logo’ya aktar')),
+              if ((invoice['logo_invoice_id'] ?? invoice['logo_invoice_number'] ?? '')
+                  .toString()
+                  .isNotEmpty)
+                const PopupMenuItem(value: 'logo_status', child: Text('Logo durumunu al')),
               PopupMenuItem(
                 value: 'link',
                 enabled: canPay,
@@ -2019,11 +2043,33 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   );
                 }
 
+                if (available.isFinite && available > 0) {
+                  var fitted = widths.fold<double>(0, (total, width) => total + width);
+                  if (fitted > available) {
+                    final scale = available / fitted;
+                    for (var i = 0; i < widths.length; i++) {
+                      widths[i] *= scale;
+                    }
+                    fitted = widths.fold<double>(0, (total, width) => total + width);
+                  }
+                  for (var i = 0; i < columns.length; i++) {
+                    final keep = columns[i].minWidth;
+                    if (keep == null || widths[i] >= keep) continue;
+                    var need = keep - widths[i];
+                    for (var j = 0; j < columns.length && need > 0.5; j++) {
+                      if (j == i || columns[j].flex <= 0) continue;
+                      final spare = widths[j] - (columns[j].minWidth ?? 48);
+                      if (spare <= 0) continue;
+                      final take = spare < need ? spare : need;
+                      widths[j] -= take;
+                      widths[i] += take;
+                      need -= take;
+                    }
+                  }
+                }
                 final contentWidth = widths.fold<double>(0, (total, width) => total + width);
                 final tableWidth = constraints.maxWidth.isFinite
-                    ? (contentWidth > constraints.maxWidth
-                          ? contentWidth
-                          : constraints.maxWidth)
+                    ? constraints.maxWidth
                     : contentWidth;
                 final tableHeight = constraints.maxHeight.isFinite
                     ? constraints.maxHeight
@@ -2084,13 +2130,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                       ],
                     ),
                 );
-                if (constraints.maxWidth.isFinite &&
-                    tableWidth > constraints.maxWidth) {
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: table,
-                  );
-                }
                 return table;
               },
             ),
@@ -2515,6 +2554,33 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     return value == true || value == 't' || value == 'true';
   }
 
+  Widget _logoFlowBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Fatura kesilir. Müşteri ödeyince Logo İşbaşı’na e-Arşiv istisna, KDV 0 olarak gider. Logo numarası, ETTN ve GİB durumu E-Fatura / Logo ekranından alınır. Açık fatura aktarılmaz.',
+              style: GoogleFonts.inter(fontSize: 12.5, height: 1.35, color: _Erp.secondary),
+            ),
+          ),
+          const SizedBox(width: 10),
+          TextButton(
+            onPressed: () => context.go('/yazilim/e-fatura'),
+            child: const Text('E-Fatura / Logo'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _syncLogo(Map<String, dynamic> invoice) async {
     final api = ref.read(apiClientProvider);
     try {
@@ -2533,6 +2599,28 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Logo aktarılamadı: $error')),
+      );
+    }
+  }
+
+  Future<void> _refreshLogo(Map<String, dynamic> invoice) async {
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'logo_refresh'},
+        body: {'invoiceId': '${invoice['id']}'},
+        timeout: const Duration(seconds: 55),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Logo durumu alındı.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Logo durumu alınamadı: $error')),
       );
     }
   }

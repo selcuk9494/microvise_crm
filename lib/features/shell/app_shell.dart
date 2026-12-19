@@ -2398,7 +2398,7 @@ const _yazilimNavItems = <_NavItem>[
   ),
   _NavItem(
     path: '/yazilim/e-fatura',
-    label: 'E-Fatura',
+    label: 'E-Fatura / Logo',
     icon: AppPhosphorIcons.fileText,
     pageKey: 'yazilim',
   ),

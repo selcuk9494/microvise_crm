@@ -392,7 +392,11 @@ class _YazilimExpenseFormScreenState
               : Theme(
                   data: yazilimLogoTheme(),
                   child: YazilimLogoSurface(
-                  child: ListView(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SizedBox(
+                      width: constraints.maxWidth,
+                      height: constraints.maxHeight,
+                      child: ListView(
                   children: [
                     _formCard(
                       child: Column(
@@ -578,93 +582,125 @@ class _YazilimExpenseFormScreenState
                       Text('Eklenen fiş: $_receiptName'),
                     ],
                     const SizedBox(height: 12),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: _formCard(
-                            child: Column(
-                              children: [
-                                TextField(
-                                  controller: _description,
-                                  maxLines: 4,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Açıklama',
-                                    border: OutlineInputBorder(),
-                                  ),
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final stacked = box.maxWidth < 860;
+                        final notes = _formCard(
+                          child: Column(
+                            children: [
+                              TextField(
+                                controller: _description,
+                                maxLines: 4,
+                                decoration: const InputDecoration(
+                                  labelText: 'Açıklama',
+                                  border: OutlineInputBorder(),
                                 ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _category,
+                                decoration: const InputDecoration(
+                                  labelText: 'Kategori',
+                                  hintText: 'Anahtar kelime ekleyin...',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                              if (_showNote) ...[
                                 const SizedBox(height: 10),
                                 TextField(
-                                  controller: _category,
+                                  controller: _note,
                                   decoration: const InputDecoration(
-                                    labelText: 'Kategori',
-                                    hintText: 'Anahtar kelime ekleyin...',
+                                    labelText: 'Muhasebe Notu',
                                     border: OutlineInputBorder(),
                                     isDense: true,
                                   ),
                                 ),
-                                if (_showNote) ...[
-                                  const SizedBox(height: 10),
-                                  TextField(
-                                    controller: _note,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Muhasebe Notu',
-                                      border: OutlineInputBorder(),
-                                      isDense: true,
-                                    ),
-                                  ),
-                                ],
                               ],
-                            ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(width: 16),
-                        SizedBox(
-                          width: 320,
-                          child: _formCard(
-                            child: Column(
-                              children: [
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                                  color: const Color(0xFFF3F4F6),
-                                  child: Text(
-                                    'Tutar (TL)',
-                                    textAlign: TextAlign.right,
-                                    style: GoogleFonts.inter(
-                                      fontWeight: FontWeight.w700,
-                                      color: const Color(0xFF111827),
-                                    ),
+                        );
+                        final totalsCard = _formCard(
+                          child: Column(
+                            children: [
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                                color: const Color(0xFFF3F4F6),
+                                child: Text(
+                                  'Tutar (TL)',
+                                  textAlign: TextAlign.right,
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF111827),
                                   ),
                                 ),
-                                _totalRow('Ara Toplam', money.format(totals.subtotal)),
-                                _totalRow('Toplam İndirim', money.format(totals.discount)),
-                                _totalRow('Toplam KDV Tutarı', money.format(totals.tax)),
-                                const Divider(),
-                                _totalRow('Genel Toplam', money.format(totals.total), bold: true),
-                              ],
-                            ),
+                              ),
+                              _totalRow('Ara Toplam', money.format(totals.subtotal)),
+                              _totalRow('Toplam İndirim', money.format(totals.discount)),
+                              _totalRow('Toplam KDV Tutarı', money.format(totals.tax)),
+                              const Divider(),
+                              _totalRow('Genel Toplam', money.format(totals.total), bold: true),
+                            ],
                           ),
-                        ),
-                      ],
+                        );
+                        if (stacked) {
+                          return Column(
+                            children: [
+                              notes,
+                              const SizedBox(height: 12),
+                              totalsCard,
+                            ],
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 3, child: notes),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 2, child: totalsCard),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
+                    ),
+                  ),
                   ),
                 ),
     );
   }
 
   Widget _logoField(String label, Widget child) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 150,
-          child: Text(label, style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF374151))),
-        ),
-        Expanded(child: child),
-      ],
+    return LayoutBuilder(
+      builder: (context, box) {
+        final stacked = box.maxWidth < 420;
+        final labelText = Text(
+          label,
+          style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF374151)),
+        );
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              labelText,
+              const SizedBox(height: 6),
+              child,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: box.maxWidth < 560 ? 118 : 150,
+              child: labelText,
+            ),
+            Expanded(child: child),
+          ],
+        );
+      },
     );
   }
 
@@ -707,77 +743,134 @@ class _YazilimExpenseFormScreenState
   }
 
   Widget _lineTable(NumberFormat money) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        headingRowColor: WidgetStateProperty.all(const Color(0xFFF3F4F6)),
-        columns: const [
-          DataColumn(label: Text('#')),
-          DataColumn(label: Text('Hizmet Adı')),
-          DataColumn(label: Text('Miktar')),
-          DataColumn(label: Text('Birimi')),
-          DataColumn(label: Text('Vergiler Hariç Birim Fiyat')),
-          DataColumn(label: Text('Vergiler Dahil Birim Fiyat')),
-          DataColumn(label: Text('Vergi')),
-          DataColumn(label: Text('İndirim')),
-          DataColumn(label: Text('İndirim Tipi')),
-          DataColumn(label: Text('Toplam')),
-          DataColumn(label: Text('Açıklama')),
-          DataColumn(label: Text('')),
-        ],
-        rows: [
-          for (var i = 0; i < _lines.length; i++)
-            DataRow(
-              cells: [
-                DataCell(Text('${i + 1}')),
-                DataCell(
-                  DropdownButton<String>(
-                    value: _services.contains(_lines[i].service) ? _lines[i].service : _services.first,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      for (final service in _services)
-                        DropdownMenuItem(value: service, child: Text(service)),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => _lines[i].service = value);
-                    },
+    const headers = [
+      '#',
+      'Hizmet Adı',
+      'Miktar',
+      'Birimi',
+      'Vergiler Hariç Birim Fiyat',
+      'Vergiler Dahil Birim Fiyat',
+      'Vergi',
+      'İndirim',
+      'İndirim Tipi',
+      'Toplam',
+      'Açıklama',
+      '',
+    ];
+    const flexes = [1, 4, 2, 2, 3, 3, 2, 2, 2, 2, 3, 1];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        children: [
+          Container(
+            color: const Color(0xFFF3F4F6),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            child: Row(
+              children: [
+                for (var i = 0; i < headers.length; i++)
+                  Expanded(
+                    flex: flexes[i],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        headers[i],
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF374151),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                DataCell(_miniField(_lines[i].quantity)),
-                DataCell(_miniField(_lines[i].unit, width: 70)),
-                DataCell(_miniField(_lines[i].price, width: 110)),
-                DataCell(Text('${money.format(_num(_lines[i].price.text) * (1 + _num(_lines[i].tax.text) / 100))} ₺')),
-                DataCell(_miniField(_lines[i].tax, width: 60)),
-                DataCell(_miniField(_lines[i].discount, width: 70)),
-                const DataCell(Text('Oran')),
-                DataCell(Text('${money.format(_lineTotal(_lines[i]))} ₺')),
-                DataCell(_miniField(_lines[i].description, width: 160, numeric: false)),
-                DataCell(
-                  _lines.length > 1
-                      ? IconButton(
-                          onPressed: () {
-                            setState(() {
-                              _lines[i].dispose();
-                              _lines.removeAt(i);
-                            });
-                          },
-                          icon: const Icon(Icons.close, size: 18),
-                        )
-                      : const SizedBox.shrink(),
-                ),
               ],
+            ),
+          ),
+          for (var i = 0; i < _lines.length; i++)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: Color(0xFFEEF0F3))),
+              ),
+              child: Row(
+                children: [
+                  Expanded(flex: flexes[0], child: Text('${i + 1}', textAlign: TextAlign.center)),
+                  Expanded(
+                    flex: flexes[1],
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: _services.contains(_lines[i].service) ? _lines[i].service : _services.first,
+                      underline: const SizedBox.shrink(),
+                      items: [
+                        for (final service in _services)
+                          DropdownMenuItem(
+                            value: service,
+                            child: Text(service, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _lines[i].service = value);
+                      },
+                    ),
+                  ),
+                  Expanded(flex: flexes[2], child: _miniField(_lines[i].quantity)),
+                  Expanded(flex: flexes[3], child: _miniField(_lines[i].unit, numeric: false)),
+                  Expanded(flex: flexes[4], child: _miniField(_lines[i].price)),
+                  Expanded(
+                    flex: flexes[5],
+                    child: Text(
+                      '${money.format(_num(_lines[i].price.text) * (1 + _num(_lines[i].tax.text) / 100))} ₺',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Expanded(flex: flexes[6], child: _miniField(_lines[i].tax)),
+                  Expanded(flex: flexes[7], child: _miniField(_lines[i].discount)),
+                  Expanded(flex: flexes[8], child: const Text('Oran', overflow: TextOverflow.ellipsis)),
+                  Expanded(
+                    flex: flexes[9],
+                    child: Text(
+                      '${money.format(_lineTotal(_lines[i]))} ₺',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Expanded(flex: flexes[10], child: _miniField(_lines[i].description, numeric: false)),
+                  Expanded(
+                    flex: flexes[11],
+                    child: _lines.length > 1
+                        ? IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              setState(() {
+                                _lines[i].dispose();
+                                _lines.removeAt(i);
+                              });
+                            },
+                            icon: const Icon(Icons.close, size: 18),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
             ),
         ],
       ),
     );
   }
 
-  Widget _miniField(TextEditingController controller, {double width = 70, bool numeric = true}) {
-    return SizedBox(
-      width: width,
+  Widget _miniField(TextEditingController controller, {bool numeric = true}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
       child: TextField(
         controller: controller,
-        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+        decoration: const InputDecoration(
+          isDense: true,
+          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          border: OutlineInputBorder(),
+        ),
         onChanged: numeric ? (_) => setState(() {}) : null,
       ),
     );
