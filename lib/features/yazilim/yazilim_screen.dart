@@ -333,11 +333,13 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       subtitle: _subtitle,
       compactHeader: false,
       actions: [
-        if (widget.section == 'fatura' || widget.section == 'acik')
+        if (widget.section == 'fatura' || widget.section == 'acik') ...[
+          ..._invoiceHeaderIcons(),
           FilledButton(
             onPressed: _loading ? null : _openNewInvoice,
             child: const Text('Fatura kes'),
           ),
+        ],
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -429,10 +431,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       children: [
         _invoiceFilterBar(),
         const Gap(12),
-        if (_selectedInvoiceIds.isNotEmpty) ...[
-          _invoiceBulkBar(),
-          const Gap(8),
-        ],
         Expanded(
           child: _erpSheet(
             rowHeight: 48,
@@ -669,37 +667,153 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
-  Widget _invoiceBulkBar() {
-    return DecoratedBox(
-      decoration: _erpPanel(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            Text(
-              '${_selectedInvoiceIds.length} fatura seçildi',
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _Erp.text,
-              ),
+  List<Map<String, dynamic>> get _selectedInvoices {
+    return _invoices
+        .where((invoice) => _selectedInvoiceIds.contains('${invoice['id']}'))
+        .toList();
+  }
+
+  List<Widget> _invoiceHeaderIcons() {
+    final enabled = !_loading && !_bulkSending && _selectedInvoiceIds.isNotEmpty;
+    Widget icon(String tip, IconData glyph, VoidCallback action) {
+      return IconButton(
+        tooltip: tip,
+        onPressed: enabled ? action : null,
+        visualDensity: VisualDensity.compact,
+        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+        padding: EdgeInsets.zero,
+        icon: Icon(glyph, size: 18, color: enabled ? _Erp.primary : _Erp.muted),
+      );
+    }
+
+    return [
+      if (_selectedInvoiceIds.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Text(
+            '${_selectedInvoiceIds.length} seçili',
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _Erp.secondary,
             ),
-            const Spacer(),
-            TextButton(
-              onPressed: _bulkSending
-                  ? null
-                  : () => setState(_selectedInvoiceIds.clear),
-              child: const Text('Seçimi bırak'),
-            ),
-            const Gap(8),
-            FilledButton(
-              onPressed: _bulkSending ? null : _sendSelectedMail,
-              child: Text(_bulkSending ? 'Gönderiliyor…' : 'Seçilenlere mail'),
-            ),
-          ],
+          ),
         ),
+      icon('Etiket', Icons.sell_outlined, _tagSelected),
+      icon('Mail', Icons.mail_outline, _sendSelectedMail),
+      icon('E-fatura', Icons.picture_as_pdf_outlined, _pdfSelected),
+      icon('Ödeme linki', Icons.link, _linkSelected),
+      icon('Kopyala', Icons.copy_outlined, _copySelected),
+      icon('Pasife al', Icons.archive_outlined, _passiveSelected),
+    ];
+  }
+
+  Map<String, dynamic>? _onlySelected() {
+    final rows = _selectedInvoices;
+    if (rows.length == 1) return rows.first;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Bu işlem için tek fatura seçin.')),
+    );
+    return null;
+  }
+
+  Future<void> _tagSelected() async {
+    final rows = _selectedInvoices;
+    if (rows.isEmpty) return;
+    if (rows.length == 1) {
+      await _editInvoiceTag(rows.first);
+      return;
+    }
+    await _editInvoiceTag(rows.first, also: rows.skip(1).toList());
+  }
+
+  Future<void> _pdfSelected() async {
+    final invoice = _onlySelected();
+    if (invoice == null) return;
+    await _uploadPdf(invoice);
+  }
+
+  Future<void> _copySelected() async {
+    final invoice = _onlySelected();
+    if (invoice == null) return;
+    await _copyInvoice('${invoice['id']}');
+  }
+
+  Future<void> _linkSelected() async {
+    final rows = _selectedInvoices.where((invoice) {
+      final total = double.tryParse('${invoice['grand_total']}') ?? 0;
+      final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
+      return invoice['is_active'] != false && total - paid > 0.009;
+    }).toList();
+    if (rows.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Seçilenlerde açık tutar yok.')),
+      );
+      return;
+    }
+    if (rows.length == 1) {
+      await _createLink('${rows.first['id']}');
+      return;
+    }
+    final api = ref.read(apiClientProvider);
+    var made = 0;
+    for (final invoice in rows) {
+      try {
+        await api?.postJson(
+          '/yazilim',
+          queryParameters: {'action': 'link'},
+          body: {'invoiceId': '${invoice['id']}'},
+        );
+        made += 1;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$made ödeme linki hazırlandı.')),
+    );
+    await _load();
+  }
+
+  Future<void> _passiveSelected() async {
+    final rows = _selectedInvoices
+        .where((invoice) => invoice['is_active'] != false)
+        .toList();
+    if (rows.isEmpty) return;
+    if (rows.length == 1) {
+      await _setInvoiceActive(rows.first, false);
+      return;
+    }
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Pasife al'),
+        content: Text('${rows.length} fatura pasife alınsın mı?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Pasife al'),
+          ),
+        ],
       ),
     );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    for (final invoice in rows) {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'deactivate'},
+        body: {'invoiceId': '${invoice['id']}'},
+      );
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${rows.length} fatura pasife alındı.')),
+    );
+    await _load();
   }
 
   Future<void> _sendSelectedMail() async {
@@ -981,7 +1095,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
-  Future<void> _editInvoiceTag(Map<String, dynamic> invoice) async {
+  Future<void> _editInvoiceTag(
+    Map<String, dynamic> invoice, {
+    List<Map<String, dynamic>> also = const [],
+  }) async {
     final controller = TextEditingController(
       text: (invoice['list_note'] ?? '').toString(),
     );
@@ -1064,15 +1181,17 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     if (result == null || !mounted) return;
     final api = ref.read(apiClientProvider);
     try {
-      await api?.postJson(
-        '/yazilim',
-        queryParameters: {'action': 'tag'},
-        body: {
-          'invoiceId': '${invoice['id']}',
-          'note': result['note'] ?? '',
-          'color': result['color'] ?? 'orange',
-        },
-      );
+      for (final target in [invoice, ...also]) {
+        await api?.postJson(
+          '/yazilim',
+          queryParameters: {'action': 'tag'},
+          body: {
+            'invoiceId': '${target['id']}',
+            'note': result['note'] ?? '',
+            'color': result['color'] ?? 'orange',
+          },
+        );
+      }
       if (!mounted) return;
       final saved = (result['note'] ?? '').trim();
       ScaffoldMessenger.of(context).showSnackBar(
