@@ -676,14 +676,32 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
 
   List<Widget> _invoiceHeaderIcons() {
     final enabled = !_loading && !_bulkSending && _selectedInvoiceIds.isNotEmpty;
-    Widget icon(String tip, IconData glyph, VoidCallback action) {
-      return IconButton(
-        tooltip: tip,
-        onPressed: enabled ? action : null,
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-        padding: EdgeInsets.zero,
-        icon: Icon(glyph, size: 18, color: enabled ? _Erp.primary : _Erp.muted),
+    Widget icon(
+      String tip,
+      IconData glyph,
+      Color color,
+      Color wash,
+      VoidCallback action,
+    ) {
+      return Tooltip(
+        message: tip,
+        child: Material(
+          color: wash,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: enabled ? action : null,
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(
+                glyph,
+                size: 22,
+                color: enabled ? color : color.withValues(alpha: 0.72),
+              ),
+            ),
+          ),
+        ),
       );
     }
 
@@ -700,12 +718,48 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
           ),
         ),
-      icon('Etiket', Icons.sell_outlined, _tagSelected),
-      icon('Mail', Icons.mail_outline, _sendSelectedMail),
-      icon('E-fatura', Icons.picture_as_pdf_outlined, _pdfSelected),
-      icon('Ödeme linki', Icons.link, _linkSelected),
-      icon('Kopyala', Icons.copy_outlined, _copySelected),
-      icon('Pasife al', Icons.archive_outlined, _passiveSelected),
+      icon(
+        'Etiket',
+        Icons.sell_rounded,
+        const Color(0xFFD97706),
+        const Color(0xFFFFF7ED),
+        _tagSelected,
+      ),
+      icon(
+        'Mail',
+        Icons.mail_rounded,
+        const Color(0xFF2563EB),
+        const Color(0xFFEFF6FF),
+        _sendSelectedMail,
+      ),
+      icon(
+        'E-fatura',
+        Icons.picture_as_pdf_rounded,
+        const Color(0xFFDC2626),
+        const Color(0xFFFEF2F2),
+        _pdfSelected,
+      ),
+      icon(
+        'Ödeme linki',
+        Icons.link_rounded,
+        const Color(0xFF0F766E),
+        const Color(0xFFF0FDFA),
+        _linkSelected,
+      ),
+      icon(
+        'Kopyala',
+        Icons.copy_rounded,
+        const Color(0xFF7C3AED),
+        const Color(0xFFF5F3FF),
+        _copySelected,
+      ),
+      icon(
+        'Pasife al',
+        Icons.archive_rounded,
+        const Color(0xFFEA580C),
+        const Color(0xFFFFEDD5),
+        _passiveSelected,
+      ),
     ];
   }
 
