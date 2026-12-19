@@ -52,6 +52,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   int _paymentPage = 1;
   int _paymentPageSize = 20;
   final _queryController = TextEditingController();
+  final Set<String> _selectedInvoiceIds = {};
+  bool _bulkSending = false;
 
   bool get _showsPayments =>
       widget.section == 'sanal_pos' || widget.section == 'tahsilat';
@@ -72,6 +74,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   void didUpdateWidget(covariant YazilimScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.section != widget.section) {
+      _selectedInvoiceIds.clear();
       _query = '';
       _queryController.clear();
       _paymentFilter = 'active';
@@ -128,6 +131,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             .map((item) => Map<String, dynamic>.from(item))
             .toList(growable: false);
         _mode = (data['mode'] ?? 'test').toString();
+        _selectedInvoiceIds.removeWhere(
+          (id) => !_invoices.any((invoice) => '${invoice['id']}' == id),
+        );
         _loading = false;
       });
     } catch (error) {
@@ -423,12 +429,46 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       children: [
         _invoiceFilterBar(),
         const Gap(12),
+        if (_selectedInvoiceIds.isNotEmpty) ...[
+          _invoiceBulkBar(),
+          const Gap(8),
+        ],
         Expanded(
           child: _erpSheet(
             rowHeight: 48,
             headerColor: const Color(0xFFF8FAFC),
-            rowFills: _zebra(slice.length),
+            rowFills: [
+              for (var i = 0; i < slice.length; i++) _invoiceRowFill(slice[i], i),
+            ],
+            headerCells: [
+              _selectAllBox(slice),
+              for (final title in const [
+                'Fatura No',
+                'Cari',
+                'Tarih',
+                'Açıklama',
+                'Etiket',
+                'Toplam',
+                'Kalan',
+                'Durum',
+                'Gönderim',
+                'E-fatura',
+                'İşlem',
+              ])
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: _Erp.muted,
+                  ),
+                ),
+            ],
             columns: const [
+              _ErpColumn('', 52),
               _ErpColumn('Fatura No', 124),
               _ErpColumn('Cari', 168, flex: 2),
               _ErpColumn('Tarih', 92),
@@ -437,6 +477,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Toplam', 124, end: true),
               _ErpColumn('Kalan', 124, end: true),
               _ErpColumn('Durum', 76),
+              _ErpColumn('Gönderim', 108),
               _ErpColumn('E-fatura', 92),
               _ErpColumn('İşlem', 124),
             ],
@@ -596,6 +637,127 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     ];
   }
 
+  Color _invoiceRowFill(Map<String, dynamic> invoice, int index) {
+    final id = '${invoice['id']}';
+    if (_selectedInvoiceIds.contains(id)) return const Color(0xFFEAF2FF);
+    final sent = invoice['mail_sent_at'] != null &&
+        '${invoice['mail_sent_at']}'.trim().isNotEmpty;
+    if (sent) return const Color(0xFFF1FAF4);
+    return index.isEven ? const Color(0xFFFCFCFD) : Colors.white;
+  }
+
+  Widget _selectAllBox(List<Map<String, dynamic>> slice) {
+    final ids = [for (final invoice in slice) '${invoice['id']}'];
+    final selectedCount = ids.where(_selectedInvoiceIds.contains).length;
+    final allSelected = ids.isNotEmpty && selectedCount == ids.length;
+    return Checkbox(
+      tristate: true,
+      value: allSelected ? true : (selectedCount == 0 ? false : null),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      onChanged: ids.isEmpty
+          ? null
+          : (value) {
+              setState(() {
+                if (value == true) {
+                  _selectedInvoiceIds.addAll(ids);
+                } else {
+                  _selectedInvoiceIds.removeAll(ids);
+                }
+              });
+            },
+    );
+  }
+
+  Widget _invoiceBulkBar() {
+    return DecoratedBox(
+      decoration: _erpPanel(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            Text(
+              '${_selectedInvoiceIds.length} fatura seçildi',
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: _Erp.text,
+              ),
+            ),
+            const Spacer(),
+            TextButton(
+              onPressed: _bulkSending
+                  ? null
+                  : () => setState(_selectedInvoiceIds.clear),
+              child: const Text('Seçimi bırak'),
+            ),
+            const Gap(8),
+            FilledButton(
+              onPressed: _bulkSending ? null : _sendSelectedMail,
+              child: Text(_bulkSending ? 'Gönderiliyor…' : 'Seçilenlere mail'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sendSelectedMail() async {
+    final targets = _invoices
+        .where((invoice) => _selectedInvoiceIds.contains('${invoice['id']}'))
+        .where((invoice) => invoice['is_active'] != false)
+        .toList();
+    if (targets.isEmpty) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Toplu mail'),
+        content: Text(
+          '${targets.length} faturanın maili gönderilsin mi? Gönderilen satırlar yeşil görünür.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Gönder'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    setState(() => _bulkSending = true);
+    var sent = 0;
+    final failed = <String>[];
+    for (final invoice in targets) {
+      try {
+        await api?.postJson(
+          '/yazilim',
+          queryParameters: {'action': 'mail'},
+          body: {'invoiceId': '${invoice['id']}'},
+        );
+        sent += 1;
+      } catch (_) {
+        failed.add('${invoice['invoice_number'] ?? invoice['id']}');
+      }
+    }
+    if (!mounted) return;
+    setState(() => _bulkSending = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          failed.isEmpty
+              ? '$sent faturanın maili gönderildi.'
+              : '$sent gönderildi. Olmayan: ${failed.join(', ')}',
+        ),
+      ),
+    );
+    await _load();
+  }
+
   Widget _customerCell(String name) {
     final trimmed = name.trim();
     final letter = trimmed.isEmpty ? '?' : trimmed.characters.first.toUpperCase();
@@ -664,7 +826,24 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final currency = (invoice['currency'] ?? 'TRY').toString();
     final rate = double.tryParse('${invoice['exchange_rate']}') ?? 1;
     final openAmount = open < 0 ? 0.0 : open;
+    final id = '${invoice['id']}';
+    final sent = invoice['mail_sent_at'] != null &&
+        '${invoice['mail_sent_at']}'.trim().isNotEmpty;
     return [
+      Checkbox(
+        value: _selectedInvoiceIds.contains(id),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        onChanged: (value) {
+          setState(() {
+            if (value == true) {
+              _selectedInvoiceIds.add(id);
+            } else {
+              _selectedInvoiceIds.remove(id);
+            }
+          });
+        },
+      ),
       _erpTd(
         (invoice['invoice_number'] ?? '—').toString(),
         strong: true,
@@ -680,6 +859,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         passive ? 'Pasif' : _invoiceStatus(status),
         passive ? 'neutral' : _invoiceToneName(status),
       ),
+      sent
+          ? _erpBadge('Gönderildi', 'success')
+          : _erpBadge('Gönderilmedi', 'neutral'),
       hasPdf
           ? _erpBadge('E-fatura', 'success')
           : _erpBadge('Yok', 'neutral'),
@@ -1433,6 +1615,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     Color? headerColor,
     List<Color>? rowFills,
     List<Color>? rowAccents,
+    List<Widget>? headerCells,
   }) {
     return DecoratedBox(
       decoration: _erpPanel(),
@@ -1467,20 +1650,22 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                                     ? Alignment.centerRight
                                     : Alignment.centerLeft,
                                 child: header
-                                    ? Text(
-                                        columns[i].title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: columns[i].end
-                                            ? TextAlign.end
-                                            : TextAlign.start,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.2,
-                                          color: _Erp.muted,
-                                        ),
-                                      )
+                                    ? (headerCells != null && i < headerCells.length
+                                          ? headerCells[i]
+                                          : Text(
+                                              columns[i].title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: columns[i].end
+                                                  ? TextAlign.end
+                                                  : TextAlign.start,
+                                              style: GoogleFonts.inter(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.2,
+                                                color: _Erp.muted,
+                                              ),
+                                            ))
                                     : cells[i],
                               ),
                             ),

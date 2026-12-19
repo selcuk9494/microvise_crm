@@ -98,7 +98,8 @@ async function ensureYazilimTables() {
       add column if not exists discount_total numeric(14, 2) not null default 0,
       add column if not exists exchange_rate numeric(14, 6) not null default 1,
       add column if not exists list_note text,
-      add column if not exists list_note_color text
+      add column if not exists list_note_color text,
+      add column if not exists mail_sent_at timestamptz
   `);
   await query(`
     create table if not exists public.yazilim_invoice_items (
@@ -1251,7 +1252,7 @@ async function handleCrm(req, res) {
         select
           id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
           description, currency, exchange_rate, grand_total, paid_amount, status, created_at, invoice_date,
-          is_active, list_note, list_note_color, external_invoice_number, external_pdf_name,
+          is_active, list_note, list_note_color, mail_sent_at, external_invoice_number, external_pdf_name,
           (external_pdf is not null) as has_external_pdf
         from public.yazilim_invoices
         where ($2::boolean = true or is_active = true)
@@ -1962,6 +1963,10 @@ async function handleCrm(req, res) {
       }),
       attachments,
     });
+    await query(
+      `update public.yazilim_invoices set mail_sent_at = now() where id = $1`,
+      [invoice.id],
+    );
     return ok(req, res, {
       url,
       emailed: invoice.customer_email,
