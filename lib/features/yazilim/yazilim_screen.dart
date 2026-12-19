@@ -467,13 +467,13 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ],
             columns: const [
               _ErpColumn('', 40),
-              _ErpColumn('Fatura No', 108),
-              _ErpColumn('Cari', 140, flex: 2),
-              _ErpColumn('Tarih', 84),
-              _ErpColumn('Açıklama', 120, flex: 2),
-              _ErpColumn('Etiket', 96),
-              _ErpColumn('Toplam', 108, end: true),
-              _ErpColumn('Kalan', 108, end: true),
+              _ErpColumn('Fatura No', 118),
+              _ErpColumn('Cari', 128, flex: 2),
+              _ErpColumn('Tarih', 92),
+              _ErpColumn('Açıklama', 108, flex: 2),
+              _ErpColumn('Etiket', 92),
+              _ErpColumn('Toplam', 128, end: true),
+              _ErpColumn('Kalan', 128, end: true),
               _ErpColumn('Durum', 78),
               _ErpColumn('Gönderim', 122),
               _ErpColumn('E-fatura', 92),
@@ -535,64 +535,75 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final money = NumberFormat('#,##0.00', 'tr_TR');
     final lira = NumberFormat('#,##0', 'tr_TR');
 
-    String line(Map<String, double> values, Map<String, double> tl) {
-      if (codes.isEmpty) return '0,00 ₺';
-      return [
-        for (final code in codes)
-          if (code == 'TRY')
-            '${money.format(values[code] ?? 0)} ₺'
-          else
-            '${money.format(values[code] ?? 0)} $code'
-            '${tl[code] == null ? '' : ' · ${lira.format(tl[code])} ₺'}',
-      ].join('   ');
-    }
-
-    Widget group(String label, String value) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: GoogleFonts.inter(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: _Erp.muted,
-              height: 1.1,
+    Widget group(String label, Map<String, double> values, Map<String, double> tl) {
+      final lines = codes.isEmpty ? const ['TRY'] : codes;
+      return SizedBox(
+        width: 168,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: _Erp.muted,
+                height: 1.1,
+              ),
             ),
-          ),
-          Text(
-            value,
-            style: GoogleFonts.inter(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: _Erp.text,
-              height: 1.2,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
+            for (final code in lines) ...[
+              Text(
+                code == 'TRY'
+                    ? '${money.format(values[code] ?? 0)} ₺'
+                    : '${money.format(values[code] ?? 0)} $code',
+                textAlign: TextAlign.end,
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _Erp.text,
+                  height: 1.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (code != 'TRY' && tl[code] != null)
+                Text(
+                  '${lira.format(tl[code])} ₺',
+                  textAlign: TextAlign.end,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF3B82F6),
+                    height: 1.15,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+            ],
+          ],
+        ),
       );
     }
 
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: Wrap(
-        spacing: 16,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.end,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '${invoices.length} fatura',
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: _Erp.secondary,
+          Padding(
+            padding: const EdgeInsets.only(top: 14, right: 16),
+            child: Text(
+              '${invoices.length} fatura',
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _Erp.secondary,
+              ),
             ),
           ),
-          group('Toplam', line(totals, totalTl)),
-          group('Kalan', line(remaining, remainingTl)),
+          group('Toplam', totals, totalTl),
+          const SizedBox(width: 16),
+          group('Kalan', remaining, remainingTl),
         ],
       ),
     );
@@ -1116,7 +1127,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       _erpTd(when == null ? '—' : _dateLabel(when), color: _Erp.secondary),
       _erpTd(description.isEmpty ? '—' : description, color: _Erp.secondary),
       _invoiceTagChip(invoice),
-      _moneyCell(total, currency),
+      _moneyCell(total, currency, rate: rate),
       _moneyCell(openAmount, currency, open: true, rate: rate),
       _erpBadge(
         passive ? 'Pasif' : _invoiceStatus(status),
@@ -1426,7 +1437,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
-    if (!open || !fx || rate <= 1 || amount <= 0) return main;
+    if (!fx || rate <= 1 || amount <= 0) return main;
     final tl = NumberFormat('#,##0', 'tr_TR').format(amount * rate);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1944,16 +1955,35 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final base = columns.fold<double>(0, (sum, column) => sum + column.width);
                 final available = constraints.maxWidth;
-                final scale = base > available && base > 0 ? available / base : 1.0;
-                final extra = available > base ? (available - base).clamp(0, 4000).toDouble() : 0.0;
-                final flexSum = columns.fold<int>(0, (sum, column) => sum + column.flex);
                 final widths = [
-                  for (final column in columns)
-                    column.width * scale +
-                        (flexSum == 0 ? 0 : extra * column.flex / flexSum),
+                  for (final column in columns) column.width,
                 ];
+                var sum = widths.fold<double>(0, (total, width) => total + width);
+                final flexSum = columns.fold<int>(0, (total, column) => total + column.flex);
+                if (available.isFinite && sum < available && flexSum > 0) {
+                  final extra = available - sum;
+                  for (var i = 0; i < columns.length; i++) {
+                    widths[i] += extra * columns[i].flex / flexSum;
+                  }
+                } else if (available.isFinite && sum > available) {
+                  var overflow = sum - available;
+                  for (var i = 0; i < columns.length && overflow > 0; i++) {
+                    if (columns[i].flex <= 0) continue;
+                    final floor = 72.0;
+                    final room = (widths[i] - floor).clamp(0, widths[i]).toDouble();
+                    final take = room < overflow ? room : overflow;
+                    widths[i] -= take;
+                    overflow -= take;
+                  }
+                  sum = widths.fold<double>(0, (total, width) => total + width);
+                  if (sum > available && sum > 0) {
+                    final scale = available / sum;
+                    for (var i = 0; i < widths.length; i++) {
+                      widths[i] *= scale;
+                    }
+                  }
+                }
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
                     height: header ? 34 : rowHeight,
