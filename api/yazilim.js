@@ -475,9 +475,10 @@ function chargeLabel(payment) {
 function paymentAmountHtml(payment) {
   if (payment.fx_currency && Number(payment.fx_amount || 0) > 0) {
     const rate = Number(payment.invoice_exchange_rate || payment.exchange_rate || 0);
+    const rateLabel = payment.rate_source === 'frankfurter' ? 'Kur' : 'Halkbank satış kuru';
     const rateLine =
       rate > 1
-        ? `<div class="muted">Kur ${escapeHtml(rate.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }))}</div>`
+        ? `<div class="muted">${rateLabel} ${escapeHtml(rate.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }))}</div>`
         : '';
     return (
       `<div class="amount">${escapeHtml(moneyLabel(payment.fx_amount, payment.fx_currency))}</div>` +
@@ -488,7 +489,7 @@ function paymentAmountHtml(payment) {
   return `<div class="amount">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, payment.currency))}</div>`;
 }
 
-let liveRateCache = { fetchedAtMs: 0, rates: null };
+let liveRateCache = { fetchedAtMs: 0, rates: null, source: null };
 
 function fetchText(url, { timeoutMs = 9000 } = {}) {
   return new Promise((resolve, reject) => {
@@ -570,19 +571,22 @@ async function currentSellingRate(currency) {
   const now = Date.now();
   if (!liveRateCache.rates || now - liveRateCache.fetchedAtMs > 60 * 1000) {
     let rates = null;
+    let source = null;
     try {
       rates = await fetchHalkbankRates();
+      if (rates) source = 'halkbank';
     } catch (_) {
       rates = null;
     }
     if (!rates) {
       try {
         rates = await fetchFrankfurterRates();
+        if (rates) source = 'frankfurter';
       } catch (_) {
         rates = null;
       }
     }
-    if (rates) liveRateCache = { fetchedAtMs: now, rates };
+    if (rates) liveRateCache = { fetchedAtMs: now, rates, source };
   }
   const rate = Number(liveRateCache.rates?.[code] || 0);
   return rate > 1 ? rate : null;
@@ -604,7 +608,11 @@ async function refreshInvoiceRateForPayment(payment) {
     `,
     [payment.invoice_id, live],
   );
-  return { ...payment, invoice_exchange_rate: live };
+  return {
+    ...payment,
+    invoice_exchange_rate: live,
+    rate_source: liveRateCache.source || 'halkbank',
+  };
 }
 
 const PAYMENT_ACCOUNT = {
@@ -984,7 +992,11 @@ async function handlePublicPay(req, res, token) {
     sendHtml(res, 200, htmlPage('Kur yok', `<h1>${escapeHtml(priced.error)}</h1>`));
     return;
   }
-  payment = { ...priced.payment, invoice_exchange_rate: payment.invoice_exchange_rate };
+  payment = {
+    ...priced.payment,
+    invoice_exchange_rate: payment.invoice_exchange_rate,
+    rate_source: payment.rate_source,
+  };
   if (payment.status === 'paid') {
     sendHtml(
       res,
