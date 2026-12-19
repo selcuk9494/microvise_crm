@@ -2385,6 +2385,36 @@ const _yazilimNavItems = <_NavItem>[
     pageKey: 'yazilim',
   ),
   _NavItem(
+    path: '/yazilim/para',
+    label: 'Kasa ve banka',
+    icon: AppPhosphorIcons.bank,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/stok',
+    label: 'Stok ve hizmet',
+    icon: AppPhosphorIcons.barcode,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/e-fatura',
+    label: 'E-Fatura',
+    icon: AppPhosphorIcons.fileText,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/resmi',
+    label: 'Resmi ödemeler',
+    icon: AppPhosphorIcons.identificationBadge,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/aylik-rapor',
+    label: 'Aylık rapor',
+    icon: AppPhosphorIcons.presentationChart,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
     path: '/yazilim/ayarlar',
     label: 'Sanal POS ayarları',
     icon: AppPhosphorIcons.slidersHorizontal,

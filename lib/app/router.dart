@@ -38,6 +38,7 @@ import '../features/service/service_detail_screen.dart';
 import '../features/setup/setup_required_screen.dart';
 import '../features/shell/active_company.dart';
 import '../features/shell/app_shell.dart';
+import '../features/yazilim/yazilim_books_screen.dart';
 import '../features/yazilim/yazilim_expense_form_screen.dart';
 import '../features/yazilim/yazilim_expense_screen.dart';
 import '../features/yazilim/yazilim_invoice_form_screen.dart';
@@ -378,6 +379,36 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 child: YazilimExpenseFormScreen(
                   expenseId: state.pathParameters['id'],
                 ),
+              ),
+            ),
+            GoRoute(
+              path: 'para',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimBooksScreen(section: 'para'),
+              ),
+            ),
+            GoRoute(
+              path: 'stok',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimBooksScreen(section: 'stok'),
+              ),
+            ),
+            GoRoute(
+              path: 'e-fatura',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimBooksScreen(section: 'e_fatura'),
+              ),
+            ),
+            GoRoute(
+              path: 'resmi',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimBooksScreen(section: 'resmi'),
+              ),
+            ),
+            GoRoute(
+              path: 'aylik-rapor',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimBooksScreen(section: 'aylik_rapor'),
               ),
             ),
           ],

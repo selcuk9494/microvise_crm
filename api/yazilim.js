@@ -37,6 +37,29 @@ const {
   SERVICE_NAMES,
 } = require('./_lib/yazilim_expenses');
 const { syncPaidInvoice, refreshLogoStatus, syncLogoRefund, logoConfig } = require('./_lib/logo_isbasi');
+const {
+  ensureBooks,
+  listMoneyAccounts,
+  listMovements,
+  addMovement,
+  transferMoney,
+  recordExpensePayment,
+  clearExpenseMovement,
+  recordPosCollection,
+  reversePosCollection,
+  listCatalog,
+  saveCatalogItem,
+  listStockMoves,
+  moveStock,
+  ensureOfficialMonth,
+  listOfficial,
+  saveOfficial,
+  payOfficial,
+  listPayroll,
+  savePayroll,
+  listEinvoices,
+  monthlyReport,
+} = require('./_lib/yazilim_books');
 
 let schemaReady = false;
 
@@ -1205,6 +1228,11 @@ async function markPaid(payment, result) {
     `,
     [payment.invoice_id, paid.toFixed(2), status],
   );
+  try {
+    await recordPosCollection(payment);
+  } catch (error) {
+    console.error('Kasa tahsilatı', error && error.message ? error.message : error);
+  }
   if (status === 'paid') {
     try {
       await syncPaidInvoice(payment.invoice_id);
@@ -1392,6 +1420,37 @@ async function handleCrm(req, res) {
     if (view === 'gider_rapor') {
       const report = await expenseReport(params.from || null, params.to || null);
       return ok(req, res, { report });
+    }
+    if (view === 'para') {
+      return ok(req, res, {
+        accounts: await listMoneyAccounts(),
+        movements: await listMovements(params.accountId || null),
+      });
+    }
+    if (view === 'stok') {
+      return ok(req, res, {
+        items: await listCatalog(params.kind || null),
+        moves: await listStockMoves(),
+      });
+    }
+    if (view === 'e_fatura') {
+      return ok(req, res, { invoices: await listEinvoices() });
+    }
+    if (view === 'resmi' || view === 'aylik_rapor') {
+      const now = new Date();
+      const year = Number(params.year || now.getFullYear());
+      const month = Number(params.month || now.getMonth() + 1);
+      const period = `${year}-${String(month).padStart(2, '0')}`;
+      await ensureOfficialMonth(year, month);
+      if (view === 'aylik_rapor') {
+        return ok(req, res, { report: await monthlyReport(year, month) });
+      }
+      return ok(req, res, {
+        period,
+        official: await listOfficial(period),
+        payroll: await listPayroll(period),
+        accounts: await listMoneyAccounts(),
+      });
     }
     if (view === 'invoice') {
       const invoiceId = String(params.id || '').trim();
@@ -1993,6 +2052,11 @@ async function handleCrm(req, res) {
         [payment.invoice_id, paid.toFixed(2), status],
       );
       try {
+        await reversePosCollection(payment);
+      } catch (error) {
+        console.error('Kasa iadesi', error && error.message ? error.message : error);
+      }
+      try {
         await syncLogoRefund(payment.invoice_id);
       } catch (error) {
         console.error('Logo iade', error && error.message ? error.message : error);
@@ -2021,6 +2085,7 @@ async function handleCrm(req, res) {
   if (action === 'gider_save') {
     try {
       const expense = await saveExpense(body);
+      await recordExpensePayment(expense);
       return ok(req, res, { expense });
     } catch (error) {
       return badRequest(req, res, error.message || 'Gider kaydedilemedi.');
@@ -2029,9 +2094,66 @@ async function handleCrm(req, res) {
   if (action === 'gider_delete') {
     const id = String(body.id || '').trim();
     if (!id) return badRequest(req, res, 'Gider yok.');
+    await clearExpenseMovement(id);
     const deleted = await deleteExpense(id);
     if (!deleted) return badRequest(req, res, 'Gider bulunamadı.');
     return ok(req, res, { ok: true });
+  }
+  if (action === 'para_hareket') {
+    try {
+      const movement = await addMovement(body);
+      return ok(req, res, { movement, accounts: await listMoneyAccounts() });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Hareket kaydedilemedi.');
+    }
+  }
+  if (action === 'para_virman') {
+    try {
+      const accounts = await transferMoney(body);
+      return ok(req, res, { accounts });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Virman yapılamadı.');
+    }
+  }
+  if (action === 'stok_kaydet') {
+    try {
+      const items = await saveCatalogItem(body);
+      return ok(req, res, { items });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Kart kaydedilemedi.');
+    }
+  }
+  if (action === 'stok_hareket') {
+    try {
+      const items = await moveStock(body);
+      return ok(req, res, { items, moves: await listStockMoves() });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Stok hareketi kaydedilemedi.');
+    }
+  }
+  if (action === 'resmi_kaydet') {
+    try {
+      const official = await saveOfficial(body);
+      return ok(req, res, { official });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Resmi ödeme kaydedilemedi.');
+    }
+  }
+  if (action === 'resmi_ode') {
+    try {
+      const official = await payOfficial(body);
+      return ok(req, res, { official, accounts: await listMoneyAccounts() });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Resmi ödeme işlenemedi.');
+    }
+  }
+  if (action === 'bordro_kaydet') {
+    try {
+      const payroll = await savePayroll(body);
+      return ok(req, res, { payroll });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Bordro kaydedilemedi.');
+    }
   }
   if (action === 'gider_ocr') {
     const raw = String(body.receiptBase64 || '').replace(/^data:[^;]+;base64,/, '');
@@ -2334,6 +2456,7 @@ module.exports = async (req, res) => {
   try {
     await ensureYazilimTables();
     await ensureExpenseTables();
+    await ensureBooks();
     const params = getQuery(req);
     const token = String(params.pay || params.token || '').trim();
     const action = String(params.action || '').trim();
