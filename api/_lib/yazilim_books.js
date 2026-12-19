@@ -141,10 +141,51 @@ async function ensureBooks() {
       row,
     );
   }
+  await ensureOpeningMovements();
   ready = true;
 }
 
+async function ensureOpeningMovements() {
+  const accounts = await query(`
+    select id, opening_balance
+    from public.yazilim_money_accounts
+    where is_active = true
+  `);
+  for (const account of accounts.rows) {
+    const opening = round2(account.opening_balance);
+    const existing = await query(
+      `select id from public.yazilim_money_movements where source_type = 'opening' and source_id = $1`,
+      [String(account.id)],
+    );
+    if (existing.rows[0]) {
+      if (opening !== 0) {
+        await query(
+          `update public.yazilim_money_accounts set opening_balance = 0 where id = $1`,
+          [account.id],
+        );
+      }
+      continue;
+    }
+    if (opening === 0) continue;
+    await addMovement({
+      account_id: account.id,
+      direction: opening < 0 ? 'out' : 'in',
+      amount: Math.abs(opening),
+      description: 'Açılış bakiyesi · Logo İşbaşı 19.12.2026',
+      source_type: 'opening',
+      source_id: String(account.id),
+      moved_on: '2026-12-19',
+    });
+    await query(
+      `update public.yazilim_money_accounts set opening_balance = 0 where id = $1`,
+      [account.id],
+    );
+  }
+}
+
 async function listMoneyAccounts() {
+  await ensureBooks();
+  await ensureOpeningMovements();
   const result = await query(`
     select
       a.id, a.name, a.kind, a.currency, a.iban, a.bank_name, a.opening_balance,
@@ -161,6 +202,8 @@ async function listMoneyAccounts() {
 }
 
 async function listMovements(accountId) {
+  await ensureBooks();
+  await ensureOpeningMovements();
   const result = await query(
     `
       select m.*, a.name as account_name, c.name as counter_account_name
@@ -618,6 +661,7 @@ async function monthlyReport(year, month) {
 
 module.exports = {
   ensureBooks,
+  ensureOpeningMovements,
   listMoneyAccounts,
   listMovements,
   addMovement,

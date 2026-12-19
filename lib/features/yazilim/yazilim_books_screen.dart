@@ -72,7 +72,7 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
       case 'aylik_rapor':
         return 'Muhasebeye verilecek Türkiye Yazılım faaliyet özeti.';
       default:
-        return 'Microvise Yazılım kasası ve bankaları. Innovation hesapları ayrıdır.';
+        return 'Bakiyeler 19.12.2026 Logo İşbaşı açılışından gelir. Hareketler sekmesinde açılış satırı görünür.';
     }
   }
 
