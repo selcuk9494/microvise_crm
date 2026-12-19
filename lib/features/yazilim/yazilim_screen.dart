@@ -428,6 +428,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
+        if (widget.section == 'acik') ...[
+          const Gap(12),
+          _invoiceTotalsBar(invoices),
+        ],
         const Gap(12),
         Expanded(
           child: _erpSheet(
@@ -472,9 +476,9 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Etiket', 96),
               _ErpColumn('Toplam', 108, end: true),
               _ErpColumn('Kalan', 108, end: true),
-              _ErpColumn('Durum', 70),
-              _ErpColumn('Gönderim', 96),
-              _ErpColumn('E-fatura', 78),
+              _ErpColumn('Durum', 78),
+              _ErpColumn('Gönderim', 122),
+              _ErpColumn('E-fatura', 92),
               _ErpColumn('İşlem', 168),
             ],
             rows: [
@@ -500,6 +504,128 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           ),
         ),
       ],
+      ),
+    );
+  }
+
+  Widget _invoiceTotalsBar(List<Map<String, dynamic>> invoices) {
+    final totals = <String, double>{};
+    final remaining = <String, double>{};
+    final totalTl = <String, double>{};
+    final remainingTl = <String, double>{};
+    for (final invoice in invoices) {
+      final raw = (invoice['currency'] ?? 'TRY').toString().toUpperCase();
+      final currency = raw == 'TL' ? 'TRY' : raw;
+      final total = double.tryParse('${invoice['grand_total']}') ?? 0;
+      final paid = double.tryParse('${invoice['paid_amount']}') ?? 0;
+      final open = total - paid < 0 ? 0.0 : total - paid;
+      final rate = double.tryParse('${invoice['exchange_rate']}') ?? 1;
+      totals[currency] = (totals[currency] ?? 0) + total;
+      remaining[currency] = (remaining[currency] ?? 0) + open;
+      if (currency != 'TRY' && rate > 1) {
+        totalTl[currency] = (totalTl[currency] ?? 0) + total * rate;
+        remainingTl[currency] = (remainingTl[currency] ?? 0) + open * rate;
+      }
+    }
+    final codes = totals.keys.toList()
+      ..sort((a, b) {
+        const order = ['USD', 'EUR', 'GBP', 'TRY'];
+        final ai = order.indexOf(a);
+        final bi = order.indexOf(b);
+        return (ai < 0 ? 99 : ai).compareTo(bi < 0 ? 99 : bi);
+      });
+    final money = NumberFormat('#,##0.00', 'tr_TR');
+    final lira = NumberFormat('#,##0', 'tr_TR');
+
+    Widget amount(String code, double value, double? tl) {
+      final fx = code != 'TRY';
+      return Padding(
+        padding: const EdgeInsets.only(right: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              fx ? '${money.format(value)} $code' : '${money.format(value)} ₺',
+              style: GoogleFonts.inter(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: fx ? const Color(0xFFD97706) : _Erp.text,
+                height: 1.15,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (tl != null)
+              Text(
+                '${lira.format(tl)} ₺',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF60A5FA),
+                  height: 1.15,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    Widget group(String label, Map<String, double> values, Map<String, double> tl) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _Erp.secondary,
+            ),
+          ),
+          const Gap(4),
+          if (codes.isEmpty)
+            Text(
+              '0,00 ₺',
+              style: GoogleFonts.inter(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: _Erp.text,
+              ),
+            )
+          else
+            Wrap(
+              spacing: 4,
+              runSpacing: 6,
+              children: [
+                for (final code in codes)
+                  amount(code, values[code] ?? 0, tl[code]),
+              ],
+            ),
+        ],
+      );
+    }
+
+    return DecoratedBox(
+      decoration: _erpPanel(),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        child: Wrap(
+          spacing: 28,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '${invoices.length} fatura',
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: _Erp.secondary,
+              ),
+            ),
+            group('Toplam', totals, totalTl),
+            group('Kalan', remaining, remainingTl),
+          ],
+        ),
       ),
     );
   }
@@ -1030,21 +1156,48 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       ),
       sent
           ? _erpBadge('Gönderildi', 'success')
-          : _erpBadge('Gönderilmedi', 'neutral'),
+          : _erpBadge('Gönderilmedi', 'wait'),
       hasPdf
           ? _erpBadge('E-fatura', 'success')
           : _erpBadge('Yok', 'neutral'),
       Row(
         children: [
-          if (!passive) _paymentLink('Düzenle', () => _openEditInvoice('${invoice['id']}')),
+          if (!passive)
+            _rowActionButton(
+              'Düzenle',
+              () => _openEditInvoice('${invoice['id']}'),
+            ),
           if (passive) ...[
-            _paymentLink('Geri al', () => _setInvoiceActive(invoice, true)),
-            _paymentLink('Sil', () => _purgeInvoice(invoice)),
+            _rowActionButton(
+              'Geri al',
+              () => _setInvoiceActive(invoice, true),
+            ),
+            const SizedBox(width: 6),
+            _rowActionButton(
+              'Sil',
+              () => _purgeInvoice(invoice),
+              danger: true,
+            ),
           ],
+          const SizedBox(width: 6),
           PopupMenuButton<String>(
             tooltip: 'Diğer',
             padding: EdgeInsets.zero,
-            iconSize: 18,
+            child: Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Icon(
+                Icons.more_horiz_rounded,
+                size: 18,
+                color: Color(0xFF334155),
+              ),
+            ),
             onSelected: (value) {
               switch (value) {
                 case 'copy':
@@ -1675,6 +1828,31 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
+  Widget _rowActionButton(
+    String label,
+    VoidCallback onPressed, {
+    bool danger = false,
+  }) {
+    final color = danger ? const Color(0xFFB91C1C) : _Erp.primary;
+    final wash = danger ? const Color(0xFFFEF2F2) : const Color(0xFFEFF6FF);
+    final line = danger ? const Color(0xFFFECACA) : const Color(0xFFBFDBFE);
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: color,
+        backgroundColor: wash,
+        minimumSize: const Size(0, 30),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        side: BorderSide(color: line),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600),
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: onPressed,
+      child: Text(label),
+    );
+  }
+
   String _dateLabel(DateTime? value) {
     if (value == null) return 'gg.aa.yyyy';
     String two(int n) => n.toString().padLeft(2, '0');
@@ -2017,27 +2195,34 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       'warning' => (_Erp.warningBg, _Erp.warningBorder, _Erp.warningText),
       'danger' => (_Erp.dangerBg, _Erp.dangerBorder, _Erp.dangerText),
       'info' => (_Erp.infoBg, _Erp.infoBorder, _Erp.infoText),
+      'wait' => (
+        const Color(0xFFFFF7ED),
+        const Color(0xFFFDBA74),
+        const Color(0xFFC2410C),
+      ),
       _ => (_Erp.neutralBg, _Erp.neutralBorder, _Erp.neutralText),
     };
-    return Container(
-      height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: colors.$1,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: colors.$2),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: GoogleFonts.inter(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.11,
-          color: colors.$3,
-          height: 1,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: colors.$1,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: colors.$2),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: colors.$3,
+            height: 1,
+          ),
         ),
       ),
     );
