@@ -475,7 +475,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Durum', 70),
               _ErpColumn('Gönderim', 96),
               _ErpColumn('E-fatura', 78),
-              _ErpColumn('İşlem', 108),
+              _ErpColumn('İşlem', 168),
             ],
             rows: [
               for (final invoice in slice) _invoiceCells(invoice, money),
@@ -620,7 +620,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
             _erpApply(_applyInvoiceFilters),
             _erpClear(_clearInvoiceFilters),
-            const Gap(8),
             ..._invoiceHeaderIcons(),
               ],
             ),
@@ -1809,14 +1808,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                         DecoratedBox(
                           decoration: BoxDecoration(
                             color: headerColor ?? _Erp.mutedBg,
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(12),
-                            ),
                             border: Border(
-                              left: BorderSide(
-                                color: headerColor ?? Colors.transparent,
-                                width: rowAccents == null ? 0 : 3,
-                              ),
                               bottom: BorderSide(
                                 color: headerColor == null
                                     ? _Erp.divider
@@ -2033,7 +2025,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
           ),
           const Gap(8),
           SizedBox(
-            width: 76,
+            width: 96,
             child: DropdownButtonFormField<int>(
               key: ValueKey('page-size-$pageSize'),
               initialValue: pageSize,
