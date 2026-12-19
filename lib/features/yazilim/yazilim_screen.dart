@@ -2567,7 +2567,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         children: [
           Expanded(
             child: Text(
-              'Fatura kesilir. Müşteri ödeyince Logo İşbaşı’na e-Arşiv istisna, KDV 0 olarak gider. Logo numarası, ETTN ve GİB durumu E-Fatura / Logo ekranından alınır. Açık fatura aktarılmaz.',
+              'Fatura kesilir. Müşteri ödeyince Logo’ya otomatik veya E-Fatura / Logo ekranından elle gönderilir. Logo numarası, ETTN ve GİB durumu oradan alınır. Açık fatura aktarılmaz.',
               style: GoogleFonts.inter(fontSize: 12.5, height: 1.35, color: _Erp.secondary),
             ),
           ),

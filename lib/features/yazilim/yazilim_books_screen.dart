@@ -560,6 +560,34 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
     );
   }
 
+  Future<void> _setLogoSendMode(String mode) async {
+    final api = ref.read(apiClientProvider);
+    if (api == null) return;
+    try {
+      await api.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'logo_send_mode'},
+        body: {'mode': mode},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            mode == 'manual'
+                ? 'Logo gönderimi elle yapılacak.'
+                : 'Ödenen fatura otomatik Logo’ya gidecek.',
+          ),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gönderim şekli kaydedilemedi: $error')),
+      );
+    }
+  }
+
   Future<void> _logoAction(String action, [String? invoiceId]) async {
     final api = ref.read(apiClientProvider);
     if (api == null) return;
@@ -618,6 +646,7 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
         .where((row) => (row['logo_error'] ?? '').toString().isNotEmpty)
         .length;
     final mode = (logo['mode'] ?? 'yok').toString();
+    final sendMode = (logo['sendMode'] ?? 'auto').toString();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -640,8 +669,29 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
           ],
         ),
         const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('Gönderim', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+            ChoiceChip(
+              label: const Text('Otomatik gönder'),
+              selected: sendMode != 'manual',
+              onSelected: (_) => _setLogoSendMode('auto'),
+            ),
+            ChoiceChip(
+              label: const Text('Elle gönder'),
+              selected: sendMode == 'manual',
+              onSelected: (_) => _setLogoSendMode('manual'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         Text(
-          '1) Yazılım’da fatura kesilir. 2) Müşteri ödeyince fatura otomatik Logo İşbaşı’na e-Arşiv istisna, KDV 0 ve VKN 2222222222 olarak gider. 3) Logo numarası, ETTN ve GİB durumu bu listeye alınır. GİB’e asıl gönderim Logo’da kalır. Açık fatura aktarılmaz. İade olursa Logo kaydı geri alınmaya çalışılır.',
+          sendMode == 'manual'
+              ? '1) Yazılım’da fatura kesilir. 2) Müşteri ödeyince fatura bekler; Logo’ya Aktar veya Bekleyenleri aktar ile siz gönderirsiniz. 3) Logo numarası, ETTN ve GİB durumu bu listeye alınır. GİB’e asıl gönderim Logo’da kalır. Açık fatura aktarılmaz.'
+              : '1) Yazılım’da fatura kesilir. 2) Müşteri ödeyince fatura otomatik Logo İşbaşı’na e-Arşiv istisna, KDV 0 ve VKN 2222222222 olarak gider. 3) Logo numarası, ETTN ve GİB durumu bu listeye alınır. GİB’e asıl gönderim Logo’da kalır. Açık fatura aktarılmaz. İade olursa Logo kaydı geri alınmaya çalışılır.',
           style: GoogleFonts.inter(color: const Color(0xFF4B5563), height: 1.4),
         ),
         const SizedBox(height: 10),

@@ -34,6 +34,8 @@ const {
   deleteExpense,
   readReceipt,
   expenseReport,
+  loadLogoSendMode,
+  saveLogoSendMode,
   SERVICE_NAMES,
 } = require('./_lib/yazilim_expenses');
 const { syncPaidInvoice, refreshLogoStatus, syncLogoRefund, logoConfig } = require('./_lib/logo_isbasi');
@@ -1235,7 +1237,8 @@ async function markPaid(payment, result) {
   }
   if (status === 'paid') {
     try {
-      await syncPaidInvoice(payment.invoice_id);
+      const sendMode = await loadLogoSendMode();
+      if (sendMode === 'auto') await syncPaidInvoice(payment.invoice_id);
     } catch (error) {
       console.error('Logo aktarımı', error && error.message ? error.message : error);
     }
@@ -1440,6 +1443,7 @@ async function handleCrm(req, res) {
         logo: {
           configured: Boolean(config),
           mode: !config ? 'yok' : /test/i.test(config.baseUrl) ? 'test' : 'canli',
+          sendMode: await loadLogoSendMode(),
         },
       });
     }
@@ -2074,6 +2078,10 @@ async function handleCrm(req, res) {
       kind: usedKind,
       message: 'Ödeme iptal edildi. Tutar karta döner.',
     });
+  }
+  if (action === 'logo_send_mode') {
+    const mode = await saveLogoSendMode(body.mode || body.sendMode);
+    return ok(req, res, { ok: true, sendMode: mode });
   }
   if (action === 'logo_sync') {
     const invoiceId = String(body.invoiceId || body.id || '').trim();

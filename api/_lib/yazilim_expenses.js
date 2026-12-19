@@ -153,39 +153,214 @@ function parseItems(rawItems) {
   };
 }
 
+function parseMoney(value) {
+  const text = String(value || '').trim();
+  if (!text) return 0;
+  if (text.includes(',')) return num(text.replace(/\./g, '').replace(',', '.'));
+  return num(text);
+}
+
+function moneyList(line) {
+  return [...String(line || '').matchAll(/([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+[.,][0-9]{2})/g)]
+    .map((match) => parseMoney(match[1]));
+}
+
+function labeledAmount(raw, labels) {
+  const match = String(raw || '').match(
+    new RegExp(`(?:${labels})\\s*[:\\-]?\\s*([0-9.]+,[0-9]{2}|[0-9]+[.,][0-9]{2})`, 'i'),
+  );
+  return match ? parseMoney(match[1]) : 0;
+}
+
+function vatRateFrom(text) {
+  const raw = String(text || '');
+  const labeled = raw.match(/(?:kdv\s*)?%\s*(0|1|8|10|18|20)\b/i)
+    || raw.match(/\bkdv\s*%?\s*(0|1|8|10|18|20)\b/i);
+  const trailing = raw.match(/\s(?:y0?)?(0|1|8|10|18|20)\s+[0-9]+[.,][0-9]{2}\s*$/i);
+  const match = labeled || trailing;
+  if (!match) return null;
+  const rate = Number(match[1]);
+  return [0, 1, 8, 10, 18, 20].includes(rate) ? rate : null;
+}
+
+function guessService(name, supplier) {
+  const pick = (text) => {
+    if (/kırtasiye|kirtasiye|kalem|kağıt|kagit/.test(text)) return 'Kırtasiye Giderleri';
+    if (/akaryakıt|akaryakit|benzin|motorin|otopark|hgs|ogs|ulaşım|ulasim/.test(text)) {
+      return 'Yol, OGS, HGS, Ulaşım Giderleri';
+    }
+    if (/elektrik/.test(text)) return 'Elektrik Giderleri';
+    if (/su fatur|iski/.test(text)) return 'Su Giderleri';
+    if (/doğalgaz|dogalgaz|ısınma|isinma/.test(text)) return 'Isınma Giderleri';
+    if (/telefon|turkcell|vodafone|türk telekom|turk telekom|internet/.test(text)) {
+      return 'Haberleşme Giderleri';
+    }
+    if (/kira/.test(text)) return 'Kira Giderleri';
+    if (/temizlik|deterjan/.test(text)) return 'Temizlik Giderleri';
+    if (/yemek|restoran|lokanta|cafe|kahve|gıda|gida|ekmek|süt|sut|market|migros|a101|bim|şok|sok/.test(text)) {
+      return 'Yemek Giderleri';
+    }
+    return '';
+  };
+  const line = String(name || '').toLocaleLowerCase('tr-TR');
+  const firm = String(supplier || '').toLocaleLowerCase('tr-TR');
+  return pick(line) || pick(firm) || 'Diğer Giderler';
+}
+
+function parseReceiptLines(raw) {
+  const skip = /toplam|kdv|tarih|fi[sş]|fatura\s*no|belge|vkn|tckn|vergi\s*d|mersis|tel|adres|teşekkür|tesekkur|para üstü|para ustu|nakit|kredi|banka|saat|kasiyer|z\s*no|ekü|eku/i;
+  const rows = [];
+  for (const line of String(raw || '').split(/\n+/).map((item) => item.trim()).filter(Boolean)) {
+    if (skip.test(line) || line.length < 4) continue;
+    const amounts = moneyList(line);
+    if (!amounts.length) continue;
+    const qtyMatch = line.match(/(\d+(?:[.,]\d+)?)\s*[xX×*]\s*([0-9]+[.,][0-9]{2})/);
+    const quantity = qtyMatch ? num(String(qtyMatch[1]).replace(',', '.'), 1) || 1 : 1;
+    const unitGross = qtyMatch ? parseMoney(qtyMatch[2]) : amounts[0];
+    const lineTotal = amounts[amounts.length - 1];
+    const name = line
+      .replace(qtyMatch ? qtyMatch[0] : '', ' ')
+      .replace(/([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+[.,][0-9]{2})/g, ' ')
+      .replace(/(?:kdv\s*)?%\s*(?:0|1|8|10|18|20)\b/gi, ' ')
+      .replace(/\s(?:y0?)?(?:0|1|8|10|18|20)\s*$/i, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (name.length < 2) continue;
+    rows.push({
+      name: name.slice(0, 120),
+      quantity,
+      unit_gross: unitGross || (quantity ? round2(lineTotal / quantity) : lineTotal),
+      line_total: lineTotal,
+      tax_rate: vatRateFrom(line),
+    });
+  }
+  return rows;
+}
+
 function parseReceiptText(text) {
   const raw = String(text || '');
   const dateMatch = raw.match(/(\d{2})[./](\d{2})[./](\d{4})/);
   const noMatch = raw.match(/(?:fi[sş]|fatura|belge)\s*(?:no|numara)?\s*[:#]?\s*([A-Z0-9\-\/]{3,})/i);
-  const totalMatch = raw.match(/(?:genel\s*toplam|ödenecek|toplam)\s*[:\-]?\s*([0-9.]+,[0-9]{2}|[0-9]+[.,][0-9]{2})/i);
-  const amount = totalMatch ? num(totalMatch[1].replace(/\./g, '').replace(',', '.')) : 0;
-  const lines = raw.split(/\n+/).map((line) => line.trim()).filter((line) => line.length > 3);
+  const lines = raw.split(/\n+/).map((line) => line.trim()).filter((line) => line.length > 2);
+  const supplier = lines.find((line) => !/^\d/.test(line) && !/fi[sş]|tarih|saat|tel/i.test(line)) || lines[0] || '';
+  const subtotal = labeledAmount(raw, 'ara\\s*toplam|matrah|kdv\\s*hari[cç]');
+  const taxTotal = labeledAmount(raw, 'toplam\\s*kdv|kdv\\s*tutar[ıi]|hesaplanan\\s*kdv');
+  const grandTotal = labeledAmount(raw, 'genel\\s*toplam|ödenecek(?:\\s*tutar)?|odenecek(?:\\s*tutar)?|toplam\\s*tutar')
+    || labeledAmount(raw, '(?<!ara\\s)(?<!toplam\\s)toplam');
+  const vatRows = [...raw.matchAll(/kdv\s*%?\s*[vV]?\s*(0|1|8|10|18|20)\s*[:\-]?\s*([0-9.]+,[0-9]{2}|[0-9]+[.,][0-9]{2})/gi)]
+    .map((match) => ({ rate: Number(match[1]), amount: parseMoney(match[2]) }));
+  const parsedLines = parseReceiptLines(raw);
+  const lineSum = round2(parsedLines.reduce((sum, row) => sum + row.line_total, 0));
+  const inclusive = grandTotal > 0 && Math.abs(lineSum - grandTotal) <= 0.05;
+  const exclusive = subtotal > 0 && Math.abs(lineSum - subtotal) <= 0.05;
+  const defaultRate = vatRows.length === 1 ? vatRows[0].rate : 20;
+  const items = parsedLines.map((row) => {
+    const rate = row.tax_rate == null ? defaultRate : row.tax_rate;
+    const grossUnit = row.unit_gross || row.line_total;
+    const unitPrice = inclusive && !exclusive && rate > 0
+      ? round2(grossUnit / (1 + rate / 100))
+      : grossUnit;
+    return {
+      service_name: guessService(row.name, supplier),
+      quantity: row.quantity,
+      unit: 'Adet',
+      unit_price: unitPrice,
+      tax_rate: rate,
+      discount_rate: 0,
+      description: row.name,
+    };
+  });
+  if (!items.length && (grandTotal > 0 || subtotal > 0)) {
+    const rate = defaultRate;
+    const net = subtotal > 0 ? subtotal : (rate > 0 ? round2(grandTotal / (1 + rate / 100)) : grandTotal);
+    items.push({
+      service_name: guessService('', supplier),
+      quantity: 1,
+      unit: 'Adet',
+      unit_price: net,
+      tax_rate: taxTotal > 0 || grandTotal > net ? rate : 0,
+      discount_rate: 0,
+      description: supplier.slice(0, 120),
+    });
+  }
+  const computedTax = taxTotal || round2(vatRows.reduce((sum, row) => sum + row.amount, 0));
+  const computedSubtotal = subtotal || round2(items.reduce((sum, row) => sum + row.quantity * row.unit_price, 0));
+  const computedGrand = grandTotal || round2(computedSubtotal + computedTax);
   return {
-    supplier_name: lines[0] ? lines[0].slice(0, 120) : '',
+    supplier_name: supplier.slice(0, 120),
     document_date: dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : '',
     document_no: noMatch ? noMatch[1] : '',
-    amount,
+    amount: computedGrand,
+    subtotal: computedSubtotal,
+    tax_total: computedTax,
+    grand_total: computedGrand,
+    vat: vatRows,
+    items,
     text: raw.slice(0, 4000),
   };
 }
 
-async function readReceipt(buffer, mime) {
-  const kind = String(mime || '').toLowerCase();
-  if (kind.includes('pdf') || buffer.subarray(0, 4).toString() === '%PDF') {
-    const { PDFParse } = require('pdf-parse');
-    const parser = new PDFParse({ data: buffer });
-    const result = await parser.getText();
-    const text = String((result && (result.text || result)) || '');
-    if (text.trim().length > 20) return parseReceiptText(text);
-  }
+async function ocrImage(buffer) {
   const { createWorker } = require('tesseract.js');
   const worker = await createWorker('tur', 1, { cachePath: '/tmp' });
   try {
     const result = await worker.recognize(buffer);
-    return parseReceiptText(result && result.data && result.data.text);
+    return String((result && result.data && result.data.text) || '');
   } finally {
     await worker.terminate();
   }
+}
+
+async function readReceipt(buffer, mime) {
+  const kind = String(mime || '').toLowerCase();
+  let text = '';
+  if (kind.includes('pdf') || buffer.subarray(0, 4).toString() === '%PDF') {
+    const { PDFParse } = require('pdf-parse');
+    const parser = new PDFParse({ data: buffer });
+    try {
+      const result = await parser.getText();
+      text = String((result && (result.text || result)) || '');
+      if (text.trim().length <= 40) {
+        const shots = await parser.getScreenshot({ first: 1, scale: 2, imageBuffer: true });
+        const page = shots && shots.pages && shots.pages[0];
+        if (page && page.data) text = await ocrImage(Buffer.from(page.data));
+      }
+    } finally {
+      if (typeof parser.destroy === 'function') await parser.destroy();
+    }
+  } else {
+    text = await ocrImage(buffer);
+  }
+  if (!String(text || '').trim()) throw new Error('Fiş yazısı okunamadı.');
+  return parseReceiptText(text);
+}
+
+async function loadLogoSendMode() {
+  await query(`
+    create table if not exists public.yazilim_app_settings (
+      key text primary key,
+      value text not null,
+      updated_at timestamptz not null default now()
+    )
+  `);
+  const result = await query(
+    `select value from public.yazilim_app_settings where key = 'logo_send_mode'`,
+  );
+  return result.rows[0] && result.rows[0].value === 'manual' ? 'manual' : 'auto';
+}
+
+async function saveLogoSendMode(mode) {
+  const value = String(mode || '').trim() === 'manual' ? 'manual' : 'auto';
+  await loadLogoSendMode();
+  await query(
+    `
+      insert into public.yazilim_app_settings (key, value, updated_at)
+      values ('logo_send_mode', $1, now())
+      on conflict (key) do update set value = excluded.value, updated_at = now()
+    `,
+    [value],
+  );
+  return value;
 }
 
 async function listAccounts() {
@@ -391,5 +566,8 @@ module.exports = {
   saveExpense,
   deleteExpense,
   readReceipt,
+  parseReceiptText,
+  loadLogoSendMode,
+  saveLogoSendMode,
   expenseReport,
 };

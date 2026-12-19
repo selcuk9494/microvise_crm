@@ -225,26 +225,54 @@ class _YazilimExpenseFormScreenState
         timeout: const Duration(seconds: 55),
       );
       final parsed = data?['parsed'];
+      var lineCount = 0;
       if (parsed is Map) {
-        if (_supplier.text.trim().isEmpty &&
-            (parsed['supplier_name'] ?? '').toString().isNotEmpty) {
+        if ((parsed['supplier_name'] ?? '').toString().isNotEmpty) {
           _supplier.text = parsed['supplier_name'].toString();
         }
-        if (_documentNo.text.trim().isEmpty &&
-            (parsed['document_no'] ?? '').toString().isNotEmpty) {
+        if ((parsed['document_no'] ?? '').toString().isNotEmpty) {
           _documentNo.text = parsed['document_no'].toString();
         }
         final date = DateTime.tryParse('${parsed['document_date'] ?? ''}');
         if (date != null) _date = date;
-        final amount = double.tryParse('${parsed['amount'] ?? 0}') ?? 0;
-        if (amount > 0 && _lines.isNotEmpty && _num(_lines.first.price.text) == 0) {
-          _lines.first.price.text = amount.toStringAsFixed(2);
-          _lines.first.tax.text = '0';
+        final items = ((parsed['items'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+        if (items.isNotEmpty) {
+          for (final line in _lines) {
+            line.dispose();
+          }
+          _lines
+            ..clear()
+            ..addAll(items.map((item) {
+              final service = (item['service_name'] ?? 'Diğer Giderler').toString();
+              if (!_services.contains(service)) _services = [..._services, service];
+              return _ExpenseLine(
+                service: service,
+                quantity: '${item['quantity'] ?? 1}',
+                unit: (item['unit'] ?? 'Adet').toString(),
+                price: (double.tryParse('${item['unit_price'] ?? 0}') ?? 0).toStringAsFixed(2),
+                tax: '${item['tax_rate'] ?? 20}',
+                discount: '${item['discount_rate'] ?? 0}',
+                description: (item['description'] ?? '').toString(),
+              );
+            }));
+          lineCount = items.length;
         }
       }
       if (!mounted) return;
+      setState(() {});
+      final tax = parsed is Map ? parsed['tax_total'] : null;
+      final grand = parsed is Map ? parsed['grand_total'] ?? parsed['amount'] : null;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Fiş okundu. Alanları kontrol edin.')),
+        SnackBar(
+          content: Text(
+            lineCount > 0
+                ? 'Fiş okundu: $lineCount satır, KDV ${tax ?? '—'}, toplam ${grand ?? '—'}.'
+                : 'Fiş okundu. Alanları kontrol edin.',
+          ),
+        ),
       );
     } catch (error) {
       if (!mounted) return;

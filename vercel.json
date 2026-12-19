@@ -6,7 +6,7 @@
   "outputDirectory": "public",
   "functions": {
     "api/*.js": {
-      "includeFiles": "{assets/**,api/_lib/**}",
+      "includeFiles": "{assets/**,api/_lib/**,node_modules/tesseract.js/**,node_modules/tesseract.js-core/**,node_modules/pdf-parse/**}",
       "maxDuration": 60
     },
     "api/auth/*.js": {
