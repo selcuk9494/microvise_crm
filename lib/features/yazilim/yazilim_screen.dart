@@ -477,7 +477,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               _ErpColumn('Cari', 200, flex: 3, minWidth: 132),
               _ErpColumn('Tarih', 88, minWidth: 80),
               _ErpColumn('Açıklama', 80, flex: 1, minWidth: 48),
-              _ErpColumn('Etiket', 80, minWidth: 60),
+              _ErpColumn('Etiket', 128, minWidth: 116),
               _ErpColumn('Toplam', 118, end: true, minWidth: 104),
               _ErpColumn('Kalan', 118, end: true, minWidth: 104),
               _ErpColumn('Durum', 72, minWidth: 64),
@@ -1278,26 +1278,29 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     }
     return Align(
       alignment: Alignment.centerLeft,
-      child: InkWell(
-        onTap: () => _editInvoiceTag(invoice),
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: color.withValues(alpha: 0.45)),
-          ),
-          child: Text(
-            note,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.inter(
-              fontSize: 11,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              color: color,
+      child: Tooltip(
+        message: note,
+        waitDuration: const Duration(milliseconds: 250),
+        child: InkWell(
+          onTap: () => _editInvoiceTag(invoice),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: color.withValues(alpha: 0.45)),
+            ),
+            child: Text(
+              note,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
             ),
           ),
         ),
