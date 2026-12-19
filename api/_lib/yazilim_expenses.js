@@ -580,11 +580,25 @@ async function deleteExpense(id) {
   return Boolean(result.rows[0]);
 }
 
+function normalizeReceiptMime(mime, name) {
+  const raw = String(mime || '').trim().toLowerCase();
+  const file = String(name || '').toLowerCase();
+  if (raw === 'image/jpg' || raw === 'image/pjpeg' || file.endsWith('.jpg') || file.endsWith('.jpeg')) {
+    return 'image/jpeg';
+  }
+  if (raw === 'image/png' || file.endsWith('.png')) return 'image/png';
+  if (raw === 'image/webp' || file.endsWith('.webp')) return 'image/webp';
+  if (raw === 'application/pdf' || file.endsWith('.pdf')) return 'application/pdf';
+  return raw || 'application/octet-stream';
+}
+
 async function listExpenses() {
   const result = await query(`
     select e.id, e.supplier_name, e.document_no, e.document_date, e.due_date,
            e.currency, e.payment_status, e.grand_total, e.category, e.accounting_note,
-           e.description, e.receipt_name, a.name as account_name
+           e.description, e.receipt_name, e.receipt_mime,
+           (e.receipt_bytes is not null) as has_receipt,
+           a.name as account_name
     from public.yazilim_expenses e
     left join public.yazilim_money_accounts a on a.id = e.account_id
     order by e.document_date desc, e.created_at desc
@@ -611,7 +625,73 @@ async function loadExpense(id) {
   );
   const row = expense.rows[0];
   delete row.receipt_bytes;
+  row.receipt_mime = normalizeReceiptMime(row.receipt_mime, row.receipt_name);
   return { ...row, items: items.rows };
+}
+
+async function loadExpenseReceipt(id) {
+  const result = await query(
+    `
+      select receipt_name, receipt_mime, receipt_bytes
+      from public.yazilim_expenses
+      where id = $1
+    `,
+    [id],
+  );
+  const row = result.rows[0];
+  if (!row || !row.receipt_bytes) return null;
+  const bytes = Buffer.isBuffer(row.receipt_bytes)
+    ? row.receipt_bytes
+    : Buffer.from(row.receipt_bytes);
+  return {
+    name: row.receipt_name || 'fis',
+    mime: normalizeReceiptMime(row.receipt_mime, row.receipt_name),
+    base64: bytes.toString('base64'),
+  };
+}
+
+async function listMonthExpenses(month) {
+  const period = String(month || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(period)) throw new Error('Ay YYYY-AA olmalı.');
+  const start = `${period}-01`;
+  const expenses = await query(
+    `
+      select e.id, e.supplier_name, e.document_no, e.document_date, e.due_date,
+             e.payment_status, e.subtotal, e.discount_total, e.tax_total, e.grand_total,
+             e.category, e.description, e.accounting_note, e.receipt_name, e.receipt_mime,
+             (e.receipt_bytes is not null) as has_receipt,
+             a.name as account_name
+      from public.yazilim_expenses e
+      left join public.yazilim_money_accounts a on a.id = e.account_id
+      where e.document_date >= $1::date
+        and e.document_date < ($1::date + interval '1 month')
+      order by e.document_date, e.document_no, e.created_at
+    `,
+    [start],
+  );
+  const items = await query(
+    `
+      select i.expense_id, i.service_name, i.quantity, i.unit, i.unit_price,
+             i.tax_rate, i.discount_rate, i.line_total, i.description, i.sort_order
+      from public.yazilim_expense_items i
+      join public.yazilim_expenses e on e.id = i.expense_id
+      where e.document_date >= $1::date
+        and e.document_date < ($1::date + interval '1 month')
+      order by e.document_date, i.sort_order, i.id
+    `,
+    [start],
+  );
+  const byExpense = new Map();
+  for (const item of items.rows) {
+    const list = byExpense.get(item.expense_id) || [];
+    list.push(item);
+    byExpense.set(item.expense_id, list);
+  }
+  return expenses.rows.map((row) => ({
+    ...row,
+    receipt_mime: normalizeReceiptMime(row.receipt_mime, row.receipt_name),
+    items: byExpense.get(row.id) || [],
+  }));
 }
 
 async function saveExpense(body) {
@@ -762,6 +842,8 @@ module.exports = {
   listAccounts,
   listExpenses,
   loadExpense,
+  loadExpenseReceipt,
+  listMonthExpenses,
   saveExpense,
   deleteExpense,
   readReceipt,

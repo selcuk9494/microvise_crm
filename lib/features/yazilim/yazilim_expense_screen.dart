@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart' as excel;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +28,7 @@ class YazilimExpenseScreen extends ConsumerStatefulWidget {
 
 class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
   bool _loading = true;
+  bool _zipping = false;
   String? _error;
   List<Map<String, dynamic>> _expenses = const [];
   Map<String, dynamic>? _report;
@@ -377,6 +381,310 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
     }
   }
 
+  String _safeFile(String value) {
+    final cleaned = value
+        .trim()
+        .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
+        .replaceAll(RegExp(r'\s+'), '_');
+    return cleaned.isEmpty ? 'fis' : cleaned;
+  }
+
+  String _plainNum(dynamic value) {
+    final parsed = double.tryParse('$value'.trim().replaceAll(',', '.'));
+    if (parsed == null) return '$value';
+    if (parsed == parsed.roundToDouble()) return parsed.toInt().toString();
+    var text = parsed.toStringAsFixed(4);
+    text = text.replaceFirst(RegExp(r'0+$'), '');
+    return text.replaceFirst(RegExp(r'\.$'), '');
+  }
+
+  Future<DateTime?> _pickZipMonth() async {
+    var year = DateTime.now().year;
+    var month = DateTime.now().month;
+    return showDialog<DateTime>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialog) {
+            return AlertDialog(
+              title: const Text('Aylık gider ZIP'),
+              content: Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      key: ValueKey('zip-month-$month'),
+                      initialValue: month,
+                      decoration: const InputDecoration(labelText: 'Ay'),
+                      items: [
+                        for (var i = 1; i <= 12; i++)
+                          DropdownMenuItem(
+                            value: i,
+                            child: Text(DateFormat.MMMM('tr_TR').format(DateTime(2026, i))),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setDialog(() => month = value);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      key: ValueKey('zip-year-$year'),
+                      initialValue: year,
+                      decoration: const InputDecoration(labelText: 'Yıl'),
+                      items: [
+                        for (var i = DateTime.now().year; i >= 2024; i--)
+                          DropdownMenuItem(value: i, child: Text('$i')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setDialog(() => year = value);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Vazgeç'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, DateTime(year, month)),
+                  child: const Text('İndir'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _exportMonthZip() async {
+    final picked = await _pickZipMonth();
+    if (picked == null || !mounted) return;
+    final api = ref.read(apiClientProvider);
+    if (api == null) return;
+    final month = DateFormat('yyyy-MM').format(picked);
+    setState(() => _zipping = true);
+    try {
+      final data = await api.getJson(
+        '/yazilim',
+        queryParameters: {'view': 'gider_aylik', 'month': month},
+      );
+      final expenses = ((data['expenses'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList(growable: false);
+      if (expenses.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$month ayında gider yok.')),
+        );
+        return;
+      }
+      final book = excel.Excel.createExcel();
+      excel.CellValue textCell(Object? value) =>
+          excel.TextCellValue((value ?? '').toString());
+      final summary = book.tables[book.getDefaultSheet()]!;
+      summary.appendRow([
+        for (final header in [
+          'Tarih',
+          'Ad Soyad / Ünvan',
+          'Fiş / Fatura No',
+          'Ödeme Durumu',
+          'Vade Tarihi',
+          'Ara Toplam',
+          'İndirim',
+          'KDV',
+          'Genel Toplam',
+          'Kategori',
+          'Açıklama',
+          'Muhasebe Notu',
+          'Kasa / Banka',
+          'Fiş Dosyası',
+        ])
+          textCell(header),
+      ]);
+      final lines = book['Satırlar'];
+      lines.appendRow([
+        for (final header in [
+          'Tarih',
+          'Ad Soyad / Ünvan',
+          'Fiş / Fatura No',
+          'Hizmet',
+          'Miktar',
+          'Birim',
+          'Birim Fiyat',
+          'KDV %',
+          'İndirim %',
+          'Satır Toplam',
+          'Açıklama',
+        ])
+          textCell(header),
+      ]);
+      final archive = Archive();
+      var receiptCount = 0;
+      for (final row in expenses) {
+        final date = _date(row['document_date']);
+        final supplier = (row['supplier_name'] ?? '').toString();
+        final docNo = (row['document_no'] ?? '').toString();
+        String? zipReceiptName;
+        if (row['has_receipt'] == true) {
+          try {
+            final receiptData = await api.getJson(
+              '/yazilim',
+              queryParameters: {'view': 'gider_receipt', 'id': '${row['id']}'},
+            );
+            final receipt = receiptData['receipt'];
+            if (receipt is Map) {
+              final raw = (receipt['base64'] ?? '').toString();
+              if (raw.isNotEmpty) {
+                final bytes = base64Decode(raw);
+                final original = (receipt['name'] ?? row['receipt_name'] ?? 'fis').toString();
+                final ext = original.contains('.')
+                    ? original.substring(original.lastIndexOf('.'))
+                    : '';
+                zipReceiptName =
+                    'fisler/${_safeFile('${date}_${docNo}_$supplier')}$ext';
+                archive.addFile(ArchiveFile(zipReceiptName, bytes.length, bytes));
+                receiptCount += 1;
+              }
+            }
+          } catch (_) {
+            zipReceiptName = 'fis yok';
+          }
+        }
+        summary.appendRow([
+          textCell(date),
+          textCell(supplier),
+          textCell(docNo),
+          textCell(row['payment_status'] == 'paid' ? 'Ödendi' : 'Ödenecek'),
+          textCell(_date(row['due_date'])),
+          textCell(_money(row['subtotal'])),
+          textCell(_money(row['discount_total'])),
+          textCell(_money(row['tax_total'])),
+          textCell(_money(row['grand_total'])),
+          textCell(row['category']),
+          textCell(row['description']),
+          textCell(row['accounting_note']),
+          textCell(row['account_name']),
+          textCell(zipReceiptName ?? ''),
+        ]);
+        final items = ((row['items'] as List?) ?? const []).whereType<Map>();
+        for (final item in items) {
+          lines.appendRow([
+            textCell(date),
+            textCell(supplier),
+            textCell(docNo),
+            textCell(item['service_name']),
+            textCell(_plainNum(item['quantity'])),
+            textCell(item['unit']),
+            textCell(_plainNum(item['unit_price'])),
+            textCell(_plainNum(item['tax_rate'])),
+            textCell(_plainNum(item['discount_rate'])),
+            textCell(_money(item['line_total'])),
+            textCell(item['description']),
+          ]);
+        }
+      }
+      final excelBytes = book.encode();
+      if (excelBytes == null) throw Exception('Excel oluşturulamadı.');
+      archive.addFile(
+        ArchiveFile('giderler_$month.xlsx', excelBytes.length, excelBytes),
+      );
+      final zipBytes = ZipEncoder().encode(archive);
+      if (zipBytes == null) throw Exception('ZIP oluşturulamadı.');
+      await downloadBinaryFile(
+        zipBytes,
+        'giderler_$month.zip',
+        mimeType: 'application/zip',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$month: ${expenses.length} gider, $receiptCount fiş ZIP olarak indirildi.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('ZIP indirilemedi: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _zipping = false);
+    }
+  }
+
+  Future<void> _previewReceipt(Map<String, dynamic> row) async {
+    final api = ref.read(apiClientProvider);
+    if (api == null) return;
+    try {
+      final data = await api.getJson(
+        '/yazilim',
+        queryParameters: {'view': 'gider_receipt', 'id': '${row['id']}'},
+      );
+      final receipt = data['receipt'];
+      if (receipt is! Map) throw Exception('Fiş görseli yok.');
+      final bytes = Uint8List.fromList(base64Decode((receipt['base64'] ?? '').toString()));
+      final name = (receipt['name'] ?? row['receipt_name'] ?? 'Fiş').toString();
+      final mime = (receipt['mime'] ?? '').toString().toLowerCase();
+      final isImage = mime.startsWith('image/') ||
+          name.toLowerCase().endsWith('.jpg') ||
+          name.toLowerCase().endsWith('.jpeg') ||
+          name.toLowerCase().endsWith('.png') ||
+          name.toLowerCase().endsWith('.webp');
+      if (!mounted) return;
+      if (!isImage) {
+        await downloadBinaryFile(
+          bytes,
+          name,
+          mimeType: mime.isEmpty ? 'application/octet-stream' : mime,
+        );
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 920, maxHeight: 720),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(name, style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: InteractiveViewer(
+                    child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Fiş açılamadı: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppPageLayout(
@@ -395,6 +703,10 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
             onPressed: _loading ? null : _exportPdf,
             child: const Text('PDF\'e Aktar'),
           ),
+        OutlinedButton(
+          onPressed: _loading || _zipping ? null : _exportMonthZip,
+          child: Text(_zipping ? 'ZIP hazırlanıyor' : 'Aylık ZIP'),
+        ),
         if (!widget.report)
           OutlinedButton(
             onPressed: () => context.go('/yazilim/gider-rapor'),
@@ -572,7 +884,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
           child: YazilimLogoTable(
             emptyText: 'Kayıt bulunamadı',
             columns: const [
-              YazilimLogoColumn('İşlemler', width: 110),
+              YazilimLogoColumn('İşlemler', width: 150),
               YazilimLogoColumn('Tarih', width: 100),
               YazilimLogoColumn('Ad Soyad / Ünvan', width: 220),
               YazilimLogoColumn('Belge Türü', width: 130),
@@ -594,6 +906,13 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
                         onPressed: () => _openForm('${row['id']}'),
                         icon: const Icon(Icons.edit_outlined, size: 18),
                       ),
+                      if (row['has_receipt'] == true)
+                        IconButton(
+                          tooltip: 'Fiş önizleme',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _previewReceipt(row),
+                          icon: const Icon(Icons.image_outlined, size: 18),
+                        ),
                     ],
                   ),
                   Text(_date(row['document_date'])),

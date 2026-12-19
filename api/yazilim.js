@@ -30,6 +30,8 @@ const {
   listAccounts,
   listExpenses,
   loadExpense,
+  loadExpenseReceipt,
+  listMonthExpenses,
   saveExpense,
   deleteExpense,
   readReceipt,
@@ -1423,6 +1425,19 @@ async function handleCrm(req, res) {
     if (view === 'gider_rapor') {
       const report = await expenseReport(params.from || null, params.to || null);
       return ok(req, res, { report });
+    }
+    if (view === 'gider_receipt') {
+      const receipt = await loadExpenseReceipt(String(params.id || '').trim());
+      if (!receipt) return badRequest(req, res, 'Fiş görseli bulunamadı.');
+      return ok(req, res, { receipt });
+    }
+    if (view === 'gider_aylik') {
+      try {
+        const expenses = await listMonthExpenses(params.month || '');
+        return ok(req, res, { month: String(params.month || '').trim(), expenses });
+      } catch (error) {
+        return badRequest(req, res, error.message || 'Aylık giderler alınamadı.');
+      }
     }
     if (view === 'para') {
       return ok(req, res, {

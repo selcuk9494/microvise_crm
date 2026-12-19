@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,8 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_page_layout.dart';
+import '../customers/web_download_helper.dart'
+    if (dart.library.io) '../customers/io_download_helper.dart';
 import 'yazilim_logo_table.dart';
 
 class YazilimExpenseFormScreen extends ConsumerStatefulWidget {
@@ -73,6 +76,7 @@ class _YazilimExpenseFormScreenState
   String? _receiptName;
   String? _receiptMime;
   String? _receiptBase64;
+  Uint8List? _receiptBytes;
   bool _loading = true;
   bool _saving = false;
   bool _reading = false;
@@ -99,6 +103,31 @@ class _YazilimExpenseFormScreenState
 
   double _num(String value) =>
       double.tryParse(value.trim().replaceAll(',', '.')) ?? 0;
+
+  String _plainNum(dynamic value, {int maxFrac = 4}) {
+    final parsed = double.tryParse('$value'.trim().replaceAll(',', '.'));
+    if (parsed == null) return '$value';
+    if (parsed == parsed.roundToDouble()) return parsed.toInt().toString();
+    var text = parsed.toStringAsFixed(maxFrac);
+    text = text.replaceFirst(RegExp(r'0+$'), '');
+    return text.replaceFirst(RegExp(r'\.$'), '');
+  }
+
+  bool get _receiptIsImage {
+    final mime = (_receiptMime ?? '').toLowerCase();
+    final name = (_receiptName ?? '').toLowerCase();
+    return mime.startsWith('image/') ||
+        name.endsWith('.jpg') ||
+        name.endsWith('.jpeg') ||
+        name.endsWith('.png') ||
+        name.endsWith('.webp');
+  }
+
+  bool get _receiptIsPdf {
+    final mime = (_receiptMime ?? '').toLowerCase();
+    final name = (_receiptName ?? '').toLowerCase();
+    return mime.contains('pdf') || name.endsWith('.pdf');
+  }
 
   ({double subtotal, double discount, double tax, double total}) get _totals {
     var subtotal = 0.0;
@@ -158,6 +187,7 @@ class _YazilimExpenseFormScreenState
         _payment = (expense['payment_status'] ?? 'unpaid').toString();
         _accountId = expense['account_id']?.toString();
         _receiptName = expense['receipt_name']?.toString();
+        _receiptMime = expense['receipt_mime']?.toString();
         final date = DateTime.tryParse('${expense['document_date'] ?? ''}');
         if (date != null) _date = date;
         final due = DateTime.tryParse('${expense['due_date'] ?? ''}');
@@ -174,14 +204,33 @@ class _YazilimExpenseFormScreenState
             ..addAll(items.map((item) {
               return _ExpenseLine(
                 service: (item['service_name'] ?? 'Diğer Giderler').toString(),
-                quantity: '${item['quantity'] ?? 1}',
+                quantity: _plainNum(item['quantity'] ?? 1),
                 unit: (item['unit'] ?? 'Adet').toString(),
-                price: '${item['unit_price'] ?? ''}',
-                tax: '${item['tax_rate'] ?? 20}',
-                discount: '${item['discount_rate'] ?? 0}',
+                price: _plainNum(item['unit_price'] ?? '', maxFrac: 4),
+                tax: _plainNum(item['tax_rate'] ?? 20, maxFrac: 2),
+                discount: _plainNum(item['discount_rate'] ?? 0, maxFrac: 2),
                 description: (item['description'] ?? '').toString(),
               );
             }));
+        }
+        if (id != null && expense['has_receipt'] == true) {
+          try {
+            final receiptData = await api.getJson(
+              '/yazilim',
+              queryParameters: {'view': 'gider_receipt', 'id': id},
+            );
+            final receipt = receiptData['receipt'];
+            if (receipt is Map) {
+              final raw = (receipt['base64'] ?? '').toString();
+              if (raw.isNotEmpty) {
+                _receiptBytes = base64Decode(raw);
+                _receiptName = (receipt['name'] ?? _receiptName)?.toString();
+                _receiptMime = (receipt['mime'] ?? _receiptMime)?.toString();
+              }
+            }
+          } catch (_) {
+            // Filename stays visible if the preview cannot be loaded.
+          }
         }
       }
       if (!mounted) return;
@@ -211,6 +260,7 @@ class _YazilimExpenseFormScreenState
       _receiptName = file.name;
       _receiptMime = mime;
       _receiptBase64 = base64Encode(bytes);
+      _receiptBytes = bytes;
       _reading = true;
     });
     final api = ref.read(apiClientProvider);
@@ -250,11 +300,13 @@ class _YazilimExpenseFormScreenState
               if (!_services.contains(service)) _services = [..._services, service];
               return _ExpenseLine(
                 service: service,
-                quantity: '${item['quantity'] ?? 1}',
+                quantity: _plainNum(item['quantity'] ?? 1),
                 unit: (item['unit'] ?? 'Adet').toString(),
-                price: (double.tryParse('${item['unit_price'] ?? 0}') ?? 0).toStringAsFixed(2),
-                tax: '${item['tax_rate'] ?? 20}',
-                discount: '${item['discount_rate'] ?? 0}',
+                price: _plainNum(
+                  (double.tryParse('${item['unit_price'] ?? 0}') ?? 0).toStringAsFixed(2),
+                ),
+                tax: _plainNum(item['tax_rate'] ?? 20, maxFrac: 2),
+                discount: _plainNum(item['discount_rate'] ?? 0, maxFrac: 2),
                 description: (item['description'] ?? '').toString(),
               );
             }));
@@ -610,7 +662,7 @@ class _YazilimExpenseFormScreenState
                     ),
                     if (_receiptName != null) ...[
                       const SizedBox(height: 8),
-                      Text('Eklenen fiş: $_receiptName'),
+                      _receiptPreview(),
                     ],
                     const SizedBox(height: 12),
                     LayoutBuilder(
@@ -788,7 +840,7 @@ class _YazilimExpenseFormScreenState
       'Açıklama',
       '',
     ];
-    const flexes = [1, 4, 2, 2, 3, 3, 2, 2, 2, 2, 3, 1];
+    const flexes = [1, 4, 2, 2, 3, 3, 2, 2, 2, 3, 3, 1];
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -888,6 +940,93 @@ class _YazilimExpenseFormScreenState
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _receiptPreview() {
+    final bytes = _receiptBytes;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Eklenen fiş: $_receiptName',
+            style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          if (bytes == null)
+            Text(
+              'Fiş görseli yüklenemedi.',
+              style: GoogleFonts.inter(color: const Color(0xFF6B7280)),
+            )
+          else if (_receiptIsImage)
+            InkWell(
+              onTap: () => _openReceiptPreview(bytes),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: Image.memory(bytes, fit: BoxFit.contain),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              children: [
+                Text(_receiptIsPdf ? 'PDF fiş eklendi.' : 'Fiş dosyası eklendi.'),
+                OutlinedButton(
+                  onPressed: () => downloadBinaryFile(
+                    bytes,
+                    _receiptName ?? 'fis',
+                    mimeType: _receiptMime ?? 'application/octet-stream',
+                  ),
+                  child: const Text('Fişi indir'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openReceiptPreview(Uint8List bytes) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 720),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _receiptName ?? 'Fiş',
+                        style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: InteractiveViewer(
+                  child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
