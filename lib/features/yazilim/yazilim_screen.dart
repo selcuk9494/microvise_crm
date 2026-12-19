@@ -333,6 +333,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       subtitle: _subtitle,
       compactHeader: false,
       actions: [
+        if (widget.section == 'acik' && !_loading && _error == null)
+          _invoiceHeaderTotals(_visibleInvoices),
         if (widget.section == 'fatura' || widget.section == 'acik')
           FilledButton(
             onPressed: _loading ? null : _openNewInvoice,
@@ -428,10 +430,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _invoiceFilterBar(),
-        if (widget.section == 'acik') ...[
-          const Gap(12),
-          _invoiceTotalsBar(invoices),
-        ],
         const Gap(12),
         Expanded(
           child: _erpSheet(
@@ -508,7 +506,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     );
   }
 
-  Widget _invoiceTotalsBar(List<Map<String, dynamic>> invoices) {
+  Widget _invoiceHeaderTotals(List<Map<String, dynamic>> invoices) {
     final totals = <String, double>{};
     final remaining = <String, double>{};
     final totalTl = <String, double>{};
@@ -537,95 +535,65 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
     final money = NumberFormat('#,##0.00', 'tr_TR');
     final lira = NumberFormat('#,##0', 'tr_TR');
 
-    Widget amount(String code, double value, double? tl) {
-      final fx = code != 'TRY';
-      return Padding(
-        padding: const EdgeInsets.only(right: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              fx ? '${money.format(value)} $code' : '${money.format(value)} ₺',
-              style: GoogleFonts.inter(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: fx ? const Color(0xFFD97706) : _Erp.text,
-                height: 1.15,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (tl != null)
-              Text(
-                '${lira.format(tl)} ₺',
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF60A5FA),
-                  height: 1.15,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-          ],
-        ),
-      );
+    String line(Map<String, double> values, Map<String, double> tl) {
+      if (codes.isEmpty) return '0,00 ₺';
+      return [
+        for (final code in codes)
+          if (code == 'TRY')
+            '${money.format(values[code] ?? 0)} ₺'
+          else
+            '${money.format(values[code] ?? 0)} $code'
+            '${tl[code] == null ? '' : ' · ${lira.format(tl[code])} ₺'}',
+      ].join('   ');
     }
 
-    Widget group(String label, Map<String, double> values, Map<String, double> tl) {
+    Widget group(String label, String value) {
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             label,
+            style: GoogleFonts.inter(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: _Erp.muted,
+              height: 1.1,
+            ),
+          ),
+          Text(
+            value,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _Erp.text,
+              height: 1.2,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.end,
+        children: [
+          Text(
+            '${invoices.length} fatura',
             style: GoogleFonts.inter(
               fontSize: 12,
               fontWeight: FontWeight.w600,
               color: _Erp.secondary,
             ),
           ),
-          const Gap(4),
-          if (codes.isEmpty)
-            Text(
-              '0,00 ₺',
-              style: GoogleFonts.inter(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: _Erp.text,
-              ),
-            )
-          else
-            Wrap(
-              spacing: 4,
-              runSpacing: 6,
-              children: [
-                for (final code in codes)
-                  amount(code, values[code] ?? 0, tl[code]),
-              ],
-            ),
+          group('Toplam', line(totals, totalTl)),
+          group('Kalan', line(remaining, remainingTl)),
         ],
-      );
-    }
-
-    return DecoratedBox(
-      decoration: _erpPanel(),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        child: Wrap(
-          spacing: 28,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '${invoices.length} fatura',
-              style: GoogleFonts.inter(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _Erp.secondary,
-              ),
-            ),
-            group('Toplam', totals, totalTl),
-            group('Kalan', remaining, remainingTl),
-          ],
-        ),
       ),
     );
   }
