@@ -1105,7 +1105,12 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         },
       ),
       _erpTd(
-        (invoice['invoice_number'] ?? '—').toString(),
+        [
+          (invoice['invoice_number'] ?? '—').toString(),
+          if ((invoice['logo_invoice_number'] ?? '').toString().isNotEmpty)
+            'Logo ${invoice['logo_invoice_number']}',
+          if ((invoice['logo_error'] ?? '').toString().isNotEmpty) 'Logo hata',
+        ].join(' · '),
         strong: true,
         color: _Erp.primary,
       ),
@@ -1177,12 +1182,16 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   _setInvoiceActive(invoice, false);
                 case 'tag':
                   _editInvoiceTag(invoice);
+                case 'logo':
+                  _syncLogo(invoice);
               }
             },
             itemBuilder: (context) => [
               const PopupMenuItem(value: 'tag', child: Text('Etiket')),
               const PopupMenuItem(value: 'copy', child: Text('Kopyala')),
               const PopupMenuItem(value: 'pdf', child: Text('E-fatura')),
+              if ((invoice['status'] ?? '').toString() == 'paid')
+                const PopupMenuItem(value: 'logo', child: Text('Logo’ya aktar')),
               PopupMenuItem(
                 value: 'link',
                 enabled: canPay,
@@ -2504,6 +2513,28 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
   bool _hasPdf(Map<String, dynamic> invoice) {
     final value = invoice['has_external_pdf'];
     return value == true || value == 't' || value == 'true';
+  }
+
+  Future<void> _syncLogo(Map<String, dynamic> invoice) async {
+    final api = ref.read(apiClientProvider);
+    try {
+      await api?.postJson(
+        '/yazilim',
+        queryParameters: {'action': 'logo_sync'},
+        body: {'invoiceId': '${invoice['id']}'},
+        timeout: const Duration(seconds: 55),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Logo aktarımı denendi.')),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Logo aktarılamadı: $error')),
+      );
+    }
   }
 
   Future<void> _uploadPdf(Map<String, dynamic> invoice) async {

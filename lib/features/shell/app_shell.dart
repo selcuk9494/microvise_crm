@@ -2373,6 +2373,18 @@ const _yazilimNavItems = <_NavItem>[
     pageKey: 'yazilim',
   ),
   _NavItem(
+    path: '/yazilim/gider',
+    label: 'Giderler',
+    icon: AppPhosphorIcons.wallet,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
+    path: '/yazilim/gider-rapor',
+    label: 'Gider raporu',
+    icon: AppPhosphorIcons.chartPieSlice,
+    pageKey: 'yazilim',
+  ),
+  _NavItem(
     path: '/yazilim/ayarlar',
     label: 'Sanal POS ayarları',
     icon: AppPhosphorIcons.slidersHorizontal,

@@ -38,6 +38,8 @@ import '../features/service/service_detail_screen.dart';
 import '../features/setup/setup_required_screen.dart';
 import '../features/shell/active_company.dart';
 import '../features/shell/app_shell.dart';
+import '../features/yazilim/yazilim_expense_form_screen.dart';
+import '../features/yazilim/yazilim_expense_screen.dart';
 import '../features/yazilim/yazilim_invoice_form_screen.dart';
 import '../features/yazilim/yazilim_settings_screen.dart';
 import '../features/yazilim/yazilim_screen.dart';
@@ -350,6 +352,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               path: 'ayarlar',
               pageBuilder: (context, state) => const NoTransitionPage(
                 child: YazilimSettingsScreen(),
+              ),
+            ),
+            GoRoute(
+              path: 'gider',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimExpenseScreen(),
+              ),
+            ),
+            GoRoute(
+              path: 'gider-rapor',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimExpenseScreen(report: true),
+              ),
+            ),
+            GoRoute(
+              path: 'gider/yeni',
+              pageBuilder: (context, state) => const NoTransitionPage(
+                child: YazilimExpenseFormScreen(),
+              ),
+            ),
+            GoRoute(
+              path: 'gider/duzenle/:id',
+              pageBuilder: (context, state) => NoTransitionPage(
+                child: YazilimExpenseFormScreen(
+                  expenseId: state.pathParameters['id'],
+                ),
               ),
             ),
           ],

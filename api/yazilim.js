@@ -25,6 +25,18 @@ const {
   xmlTag,
   xmlTagAny,
 } = require('./_lib/kuveyt_pos');
+const {
+  ensureExpenseTables,
+  listAccounts,
+  listExpenses,
+  loadExpense,
+  saveExpense,
+  deleteExpense,
+  readReceipt,
+  expenseReport,
+  SERVICE_NAMES,
+} = require('./_lib/yazilim_expenses');
+const { syncPaidInvoice, refreshLogoStatus, syncLogoRefund, logoConfig } = require('./_lib/logo_isbasi');
 
 let schemaReady = false;
 
@@ -1193,6 +1205,13 @@ async function markPaid(payment, result) {
     `,
     [payment.invoice_id, paid.toFixed(2), status],
   );
+  if (status === 'paid') {
+    try {
+      await syncPaidInvoice(payment.invoice_id);
+    } catch (error) {
+      console.error('Logo aktarımı', error && error.message ? error.message : error);
+    }
+  }
   return { applied: true, closed: status === 'paid' };
 }
 
@@ -1358,6 +1377,22 @@ async function handleCrm(req, res) {
       const openTotal = await yazilimCustomerOpenBalance(customerId);
       return ok(req, res, { customerId, openTotal });
     }
+    if (view === 'gider') {
+      const expenses = await listExpenses();
+      return ok(req, res, { expenses, accounts: await listAccounts(), services: SERVICE_NAMES });
+    }
+    if (view === 'gider_detail') {
+      const expense = await loadExpense(String(params.id || '').trim());
+      if (!expense) return badRequest(req, res, 'Gider bulunamadı.');
+      return ok(req, res, { expense, accounts: await listAccounts(), services: SERVICE_NAMES });
+    }
+    if (view === 'gider_meta') {
+      return ok(req, res, { accounts: await listAccounts(), services: SERVICE_NAMES });
+    }
+    if (view === 'gider_rapor') {
+      const report = await expenseReport(params.from || null, params.to || null);
+      return ok(req, res, { report });
+    }
     if (view === 'invoice') {
       const invoiceId = String(params.id || '').trim();
       const detail = await loadYazilimInvoiceDetail(invoiceId);
@@ -1394,7 +1429,8 @@ async function handleCrm(req, res) {
           id, customer_id, customer_name, customer_email, customer_phone, invoice_number,
           description, currency, exchange_rate, grand_total, paid_amount, status, created_at, invoice_date,
           is_active, list_note, list_note_color, mail_sent_at, external_invoice_number, external_pdf_name,
-          (external_pdf is not null) as has_external_pdf
+          (external_pdf is not null) as has_external_pdf,
+          logo_invoice_id, logo_invoice_number, logo_status, logo_error
         from public.yazilim_invoices
         where ($2::boolean = true or is_active = true)
           and ($2::boolean = false or is_active = false)
@@ -1956,12 +1992,63 @@ async function handleCrm(req, res) {
         `,
         [payment.invoice_id, paid.toFixed(2), status],
       );
+      try {
+        await syncLogoRefund(payment.invoice_id);
+      } catch (error) {
+        console.error('Logo iade', error && error.message ? error.message : error);
+      }
     }
     return ok(req, res, {
       ok: true,
       kind: usedKind,
       message: 'Ödeme iptal edildi. Tutar karta döner.',
     });
+  }
+  if (action === 'logo_sync') {
+    const invoiceId = String(body.invoiceId || body.id || '').trim();
+    if (!invoiceId) return badRequest(req, res, 'Fatura yok.');
+    if (!logoConfig()) return badRequest(req, res, 'Logo İşbaşı bağlantısı yok.');
+    const invoice = await loadYazilimInvoice(invoiceId, false);
+    if (!invoice) return badRequest(req, res, 'Fatura bulunamadı.');
+    if (String(invoice.status) !== 'paid') {
+      return badRequest(req, res, 'Logo’ya yalnız ödenmiş fatura aktarılır.');
+    }
+    const result = await syncPaidInvoice(invoiceId);
+    if (result && result.error) return badRequest(req, res, result.error);
+    const refreshed = await refreshLogoStatus(invoiceId);
+    return ok(req, res, { ok: true, logo: result, status: refreshed });
+  }
+  if (action === 'gider_save') {
+    try {
+      const expense = await saveExpense(body);
+      return ok(req, res, { expense });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Gider kaydedilemedi.');
+    }
+  }
+  if (action === 'gider_delete') {
+    const id = String(body.id || '').trim();
+    if (!id) return badRequest(req, res, 'Gider yok.');
+    const deleted = await deleteExpense(id);
+    if (!deleted) return badRequest(req, res, 'Gider bulunamadı.');
+    return ok(req, res, { ok: true });
+  }
+  if (action === 'gider_ocr') {
+    const raw = String(body.receiptBase64 || '').replace(/^data:[^;]+;base64,/, '');
+    let bytes;
+    try {
+      bytes = Buffer.from(raw, 'base64');
+    } catch (_) {
+      return badRequest(req, res, 'Fiş okunamadı.');
+    }
+    if (bytes.length < 8) return badRequest(req, res, 'Fiş dosyası boş.');
+    if (bytes.length > 4 * 1024 * 1024) return badRequest(req, res, 'Fiş 4 MB’dan büyük olamaz.');
+    try {
+      const parsed = await readReceipt(bytes, body.receiptMime || '');
+      return ok(req, res, { parsed });
+    } catch (error) {
+      return badRequest(req, res, error.message || 'Fiş okunamadı.');
+    }
   }
   if (action === 'remind') {
     const paymentId = String(body.paymentId || body.id || '').trim();
@@ -2246,6 +2333,7 @@ module.exports = async (req, res) => {
   if (handleCors(req, res, 'GET,POST,OPTIONS')) return;
   try {
     await ensureYazilimTables();
+    await ensureExpenseTables();
     const params = getQuery(req);
     const token = String(params.pay || params.token || '').trim();
     const action = String(params.action || '').trim();

@@ -12,9 +12,11 @@
     "@neondatabase/serverless": "^1.1.0",
     "mssql": "^12.5.5",
     "nodemailer": "^9.0.6",
+    "pdf-parse": "^2.4.5",
     "pdfkit": "^0.17.2",
     "pg": "^8.16.3",
     "qrcode": "^1.5.4",
+    "tesseract.js": "^7.0.0",
     "ws": "^8.21.2",
     "xlsx": "^0.18.5",
     "xlsx-js-style": "^1.2.0"

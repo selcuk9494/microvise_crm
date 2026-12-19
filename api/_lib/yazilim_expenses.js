@@ -1,0 +1,395 @@
+const { query } = require('./db');
+
+const SERVICE_NAMES = [
+  'Brüt Ücretler',
+  'Danışmanlık Giderleri',
+  'Demirbaş ve Bakım Onarım Giderleri',
+  'Diğer Giderler',
+  'Eğitim Giderleri',
+  'Elektrik Giderleri',
+  'Haberleşme Giderleri',
+  'Hesaplama Hizmeti',
+  'Isınma Giderleri',
+  'Kira Giderleri',
+  'Kırtasiye Giderleri',
+  'Nakliye Giderleri',
+  'Prim Ödemesi',
+  'Sağlık Giderleri',
+  'Şirket Kuruluş Giderleri',
+  'Su Giderleri',
+  'Taşıt Bakım - Onarım Giderleri',
+  'Temizlik Giderleri',
+  'Yemek Giderleri',
+  'Yol, OGS, HGS, Ulaşım Giderleri',
+];
+
+let ready = false;
+
+function round2(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function num(value, fallback = 0) {
+  const n = Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+async function ensureExpenseTables() {
+  if (ready) return;
+  await query(`
+    create table if not exists public.yazilim_money_accounts (
+      id uuid primary key default gen_random_uuid(),
+      name text not null unique,
+      kind text not null,
+      currency text not null default 'TRY',
+      is_active boolean not null default true
+    )
+  `);
+  await query(`
+    create table if not exists public.yazilim_expenses (
+      id uuid primary key default gen_random_uuid(),
+      supplier_name text not null,
+      document_no text,
+      document_date date not null default current_date,
+      due_date date,
+      currency text not null default 'TRY',
+      exchange_rate numeric(14, 6) not null default 1,
+      payment_status text not null default 'unpaid',
+      account_id uuid references public.yazilim_money_accounts(id),
+      paid_at timestamptz,
+      description text,
+      category text,
+      accounting_note text,
+      subtotal numeric(14, 2) not null default 0,
+      discount_total numeric(14, 2) not null default 0,
+      tax_total numeric(14, 2) not null default 0,
+      grand_total numeric(14, 2) not null default 0,
+      receipt_name text,
+      receipt_mime text,
+      receipt_bytes bytea,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await query(`
+    create table if not exists public.yazilim_expense_items (
+      id uuid primary key default gen_random_uuid(),
+      expense_id uuid not null references public.yazilim_expenses(id) on delete cascade,
+      service_name text not null,
+      quantity numeric(14, 4) not null default 1,
+      unit text not null default 'Adet',
+      unit_price numeric(14, 4) not null default 0,
+      tax_rate numeric(8, 4) not null default 20,
+      discount_rate numeric(8, 4) not null default 0,
+      line_total numeric(14, 2) not null default 0,
+      description text,
+      sort_order integer not null default 0
+    )
+  `);
+  await query(`
+    alter table public.yazilim_invoices
+      add column if not exists logo_invoice_id text,
+      add column if not exists logo_invoice_number text,
+      add column if not exists logo_ettn text,
+      add column if not exists logo_status text,
+      add column if not exists logo_error text,
+      add column if not exists logo_synced_at timestamptz
+  `);
+  for (const account of [
+    ['Merkez Kasa', 'cash'],
+    ['KUVEYT TÜRK KATILIM BANKASI A.Ş. - KUVEYTTÜRK TL', 'bank'],
+    ['TÜRKİYE HALK BANKASI A.Ş. - TL', 'bank'],
+  ]) {
+    await query(
+      `
+        insert into public.yazilim_money_accounts (name, kind)
+        values ($1, $2)
+        on conflict (name) do nothing
+      `,
+      account,
+    );
+  }
+  ready = true;
+}
+
+function parseItems(rawItems) {
+  const rows = [];
+  let subtotal = 0;
+  let discountTotal = 0;
+  let taxTotal = 0;
+  for (const [index, item] of (Array.isArray(rawItems) ? rawItems : []).entries()) {
+    const service = String(item.service_name || item.serviceName || '').trim();
+    if (!service) continue;
+    const quantity = num(item.quantity, 1);
+    const unitPrice = num(item.unit_price ?? item.unitPrice, 0);
+    const taxRate = num(item.tax_rate ?? item.taxRate, 20);
+    const discountRate = num(item.discount_rate ?? item.discountRate, 0);
+    const gross = round2(quantity * unitPrice);
+    const discount = round2(gross * discountRate / 100);
+    const net = round2(gross - discount);
+    const tax = round2(net * taxRate / 100);
+    subtotal += net;
+    discountTotal += discount;
+    taxTotal += tax;
+    rows.push({
+      service_name: service.slice(0, 120),
+      quantity,
+      unit: String(item.unit || 'Adet').slice(0, 24),
+      unit_price: unitPrice,
+      tax_rate: taxRate,
+      discount_rate: discountRate,
+      line_total: round2(net + tax),
+      description: String(item.description || '').trim().slice(0, 240) || null,
+      sort_order: index,
+    });
+  }
+  return {
+    rows,
+    subtotal: round2(subtotal),
+    discountTotal: round2(discountTotal),
+    taxTotal: round2(taxTotal),
+    grandTotal: round2(subtotal + taxTotal),
+  };
+}
+
+function parseReceiptText(text) {
+  const raw = String(text || '');
+  const dateMatch = raw.match(/(\d{2})[./](\d{2})[./](\d{4})/);
+  const noMatch = raw.match(/(?:fi[sş]|fatura|belge)\s*(?:no|numara)?\s*[:#]?\s*([A-Z0-9\-\/]{3,})/i);
+  const totalMatch = raw.match(/(?:genel\s*toplam|ödenecek|toplam)\s*[:\-]?\s*([0-9.]+,[0-9]{2}|[0-9]+[.,][0-9]{2})/i);
+  const amount = totalMatch ? num(totalMatch[1].replace(/\./g, '').replace(',', '.')) : 0;
+  const lines = raw.split(/\n+/).map((line) => line.trim()).filter((line) => line.length > 3);
+  return {
+    supplier_name: lines[0] ? lines[0].slice(0, 120) : '',
+    document_date: dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : '',
+    document_no: noMatch ? noMatch[1] : '',
+    amount,
+    text: raw.slice(0, 4000),
+  };
+}
+
+async function readReceipt(buffer, mime) {
+  const kind = String(mime || '').toLowerCase();
+  if (kind.includes('pdf') || buffer.subarray(0, 4).toString() === '%PDF') {
+    const { PDFParse } = require('pdf-parse');
+    const parser = new PDFParse({ data: buffer });
+    const result = await parser.getText();
+    const text = String((result && (result.text || result)) || '');
+    if (text.trim().length > 20) return parseReceiptText(text);
+  }
+  const { createWorker } = require('tesseract.js');
+  const worker = await createWorker('tur', 1, { cachePath: '/tmp' });
+  try {
+    const result = await worker.recognize(buffer);
+    return parseReceiptText(result && result.data && result.data.text);
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function listAccounts() {
+  const result = await query(`
+    select id, name, kind, currency
+    from public.yazilim_money_accounts
+    where is_active = true
+    order by kind, name
+  `);
+  return result.rows;
+}
+
+async function deleteExpense(id) {
+  const result = await query(
+    `delete from public.yazilim_expenses where id = $1 returning id`,
+    [id],
+  );
+  return Boolean(result.rows[0]);
+}
+
+async function listExpenses() {
+  const result = await query(`
+    select e.id, e.supplier_name, e.document_no, e.document_date, e.due_date,
+           e.currency, e.payment_status, e.grand_total, e.category, e.accounting_note,
+           e.receipt_name, a.name as account_name
+    from public.yazilim_expenses e
+    left join public.yazilim_money_accounts a on a.id = e.account_id
+    order by e.document_date desc, e.created_at desc
+    limit 300
+  `);
+  return result.rows;
+}
+
+async function loadExpense(id) {
+  const expense = await query(
+    `
+      select e.*, a.name as account_name,
+             (e.receipt_bytes is not null) as has_receipt
+      from public.yazilim_expenses e
+      left join public.yazilim_money_accounts a on a.id = e.account_id
+      where e.id = $1
+    `,
+    [id],
+  );
+  if (!expense.rows[0]) return null;
+  const items = await query(
+    `select * from public.yazilim_expense_items where expense_id = $1 order by sort_order, id`,
+    [id],
+  );
+  const row = expense.rows[0];
+  delete row.receipt_bytes;
+  return { ...row, items: items.rows };
+}
+
+async function saveExpense(body) {
+  const supplier = String(body.supplier_name || body.supplierName || '').trim();
+  if (!supplier) throw new Error('Mal / hizmet veren gerekli.');
+  const parsed = parseItems(body.items);
+  if (!parsed.rows.length) throw new Error('En az bir hizmet satırı gerekli.');
+  if (parsed.grandTotal <= 0) throw new Error('Gider tutarı geçersiz.');
+  const paid = String(body.payment_status || body.paymentStatus || '') === 'paid';
+  const accountId = String(body.account_id || body.accountId || '').trim() || null;
+  if (paid && !accountId) throw new Error('Ödenen gider için kasa veya banka seçin.');
+  const id = String(body.id || '').trim();
+  const values = [
+    supplier.slice(0, 160),
+    String(body.document_no || body.documentNo || '').trim().slice(0, 60) || null,
+    String(body.document_date || body.documentDate || '').trim() || null,
+    String(body.due_date || body.dueDate || '').trim() || null,
+    String(body.currency || 'TRY').toUpperCase() === 'TL' ? 'TRY' : String(body.currency || 'TRY').toUpperCase(),
+    num(body.exchange_rate ?? body.exchangeRate, 1) || 1,
+    paid ? 'paid' : 'unpaid',
+    paid ? accountId : null,
+    String(body.description || '').trim().slice(0, 500) || null,
+    String(body.category || '').trim().slice(0, 80) || null,
+    String(body.accounting_note || body.accountingNote || '').trim().slice(0, 500) || null,
+    parsed.subtotal,
+    parsed.discountTotal,
+    parsed.taxTotal,
+    parsed.grandTotal,
+  ];
+  let expenseId = id;
+  if (id) {
+    await query(
+      `
+        update public.yazilim_expenses set
+          supplier_name = $2, document_no = $3, document_date = coalesce($4::date, document_date),
+          due_date = $5::date, currency = $6, exchange_rate = $7, payment_status = $8,
+          account_id = $9, paid_at = case when $8 = 'paid' then coalesce(paid_at, now()) else null end,
+          description = $10, category = $11, accounting_note = $12,
+          subtotal = $13, discount_total = $14, tax_total = $15, grand_total = $16
+        where id = $1
+      `,
+      [id, ...values],
+    );
+    await query(`delete from public.yazilim_expense_items where expense_id = $1`, [id]);
+  } else {
+    const inserted = await query(
+      `
+        insert into public.yazilim_expenses (
+          supplier_name, document_no, document_date, due_date, currency, exchange_rate,
+          payment_status, account_id, paid_at, description, category, accounting_note,
+          subtotal, discount_total, tax_total, grand_total
+        ) values (
+          $1, $2, coalesce($3::date, current_date), $4::date, $5, $6,
+          $7, $8, case when $7 = 'paid' then now() else null end, $9, $10, $11,
+          $12, $13, $14, $15
+        )
+        returning id
+      `,
+      values,
+    );
+    expenseId = inserted.rows[0].id;
+  }
+  for (const row of parsed.rows) {
+    await query(
+      `
+        insert into public.yazilim_expense_items (
+          expense_id, service_name, quantity, unit, unit_price, tax_rate,
+          discount_rate, line_total, description, sort_order
+        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      `,
+      [
+        expenseId, row.service_name, row.quantity, row.unit, row.unit_price, row.tax_rate,
+        row.discount_rate, row.line_total, row.description, row.sort_order,
+      ],
+    );
+  }
+  const receipt = String(body.receiptBase64 || '').replace(/^data:[^;]+;base64,/, '');
+  if (receipt) {
+    const bytes = Buffer.from(receipt, 'base64');
+    if (bytes.length > 4 * 1024 * 1024) throw new Error('Fiş 4 MB’dan büyük olamaz.');
+    await query(
+      `
+        update public.yazilim_expenses
+        set receipt_bytes = $2, receipt_name = $3, receipt_mime = $4
+        where id = $1
+      `,
+      [
+        expenseId,
+        bytes,
+        String(body.receiptName || 'fis').slice(0, 120),
+        String(body.receiptMime || 'application/octet-stream').slice(0, 80),
+      ],
+    );
+  }
+  return loadExpense(expenseId);
+}
+
+async function expenseReport(from, to) {
+  const result = await query(
+    `
+      select e.document_date, e.supplier_name, e.document_no, e.payment_status,
+             e.grand_total, e.category, a.name as account_name,
+             coalesce(i.service_name, 'Diğer Giderler') as service_name,
+             coalesce(i.line_total, e.grand_total) as line_total
+      from public.yazilim_expenses e
+      left join public.yazilim_money_accounts a on a.id = e.account_id
+      left join public.yazilim_expense_items i on i.expense_id = e.id
+      where ($1::date is null or e.document_date >= $1::date)
+        and ($2::date is null or e.document_date <= $2::date)
+      order by e.document_date, e.supplier_name
+    `,
+    [from || null, to || null],
+  );
+  const byService = {};
+  let paid = 0;
+  let unpaid = 0;
+  for (const row of result.rows) {
+    byService[row.service_name] = round2(
+      (byService[row.service_name] || 0) + Number(row.line_total || row.grand_total || 0),
+    );
+  }
+  const expenses = await query(
+    `
+      select payment_status, grand_total
+      from public.yazilim_expenses
+      where ($1::date is null or document_date >= $1::date)
+        and ($2::date is null or document_date <= $2::date)
+    `,
+    [from || null, to || null],
+  );
+  for (const row of expenses.rows) {
+    if (row.payment_status === 'paid') paid += Number(row.grand_total || 0);
+    else unpaid += Number(row.grand_total || 0);
+  }
+  return {
+    rows: result.rows,
+    paid: round2(paid),
+    unpaid: round2(unpaid),
+    total: round2(paid + unpaid),
+    count: expenses.rows.length,
+    byService,
+  };
+}
+
+module.exports = {
+  SERVICE_NAMES,
+  ensureExpenseTables,
+  listAccounts,
+  listExpenses,
+  loadExpense,
+  saveExpense,
+  deleteExpense,
+  readReceipt,
+  expenseReport,
+};
