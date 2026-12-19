@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_page_layout.dart';
+import 'yazilim_logo_table.dart';
 
 class YazilimExpenseScreen extends ConsumerStatefulWidget {
   const YazilimExpenseScreen({super.key, this.report = false});
@@ -23,6 +24,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
   Map<String, dynamic>? _report;
   DateTime? _from;
   DateTime? _to;
+  String _query = '';
 
   @override
   void initState() {
@@ -107,7 +109,7 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
       title: widget.report ? 'Gider raporu' : 'Giderler',
       subtitle: widget.report
           ? 'Hizmet ve masraf toplamları'
-          : 'Fiş, fatura, kasa ve banka ödemesi',
+          : 'Alınan hizmet ve masraf',
       actions: [
         if (!widget.report)
           OutlinedButton(
@@ -120,52 +122,107 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
             child: const Text('Giderler'),
           ),
         if (!widget.report)
-          FilledButton(
+          YazilimLogoButton(
+            label: 'Alınan Hizmet & Masraf Girişi',
+            color: const Color(0xFFC62828),
             onPressed: () => _openForm(),
-            child: const Text('Yeni gider'),
           ),
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(child: Text(_error!))
-              : widget.report
-                  ? _reportBody()
-                  : _listBody(),
+              : Theme(
+                  data: yazilimLogoTheme(),
+                  child: YazilimLogoSurface(
+                    child: widget.report ? _reportBody() : _listBody(),
+                  ),
+                ),
     );
   }
 
   Widget _listBody() {
-    if (_expenses.isEmpty) {
-      return const Center(child: Text('Henüz gider yok.'));
-    }
-    return ListView.separated(
-      itemCount: _expenses.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final row = _expenses[index];
-        final paid = row['payment_status'] == 'paid';
-        return ListTile(
-          onTap: () => _openForm('${row['id']}'),
-          title: Text(
-            (row['supplier_name'] ?? '—').toString(),
-            style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+    final query = _query.trim().toLowerCase();
+    final rows = _expenses.where((row) {
+      if (query.isEmpty) return true;
+      final hay = [
+        row['supplier_name'],
+        row['document_no'],
+        row['description'],
+      ].join(' ').toLowerCase();
+      return hay.contains(query);
+    }).toList(growable: false);
+    final total = rows.fold<double>(
+      0,
+      (sum, row) => sum + (double.tryParse('${row['grand_total']}') ?? 0),
+    );
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search, size: 18),
+                  hintText: 'Belge no yada mal/hizmet veren ara',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (value) => setState(() => _query = value),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('İşlemler', width: 110),
+              YazilimLogoColumn('Tarih', width: 100),
+              YazilimLogoColumn('Ad Soyad / Ünvan', width: 220),
+              YazilimLogoColumn('Belge Türü', width: 130),
+              YazilimLogoColumn('Fiş / Fatura No', width: 150),
+              YazilimLogoColumn('Ödeme Durumu', width: 120),
+              YazilimLogoColumn('Vade Tarihi', width: 110),
+              YazilimLogoColumn('Tutar', width: 120, align: TextAlign.right),
+              YazilimLogoColumn('Açıklama', width: 240),
+              YazilimLogoColumn('Muhasebe Notu', width: 140),
+            ],
+            rows: [
+              for (final row in rows)
+                [
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Düzenle',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _openForm('${row['id']}'),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                      ),
+                    ],
+                  ),
+                  Text(_date(row['document_date'])),
+                  Text((row['supplier_name'] ?? '—').toString()),
+                  const Text('Hizmet / Masraf'),
+                  Text((row['document_no'] ?? '—').toString()),
+                  Text(row['payment_status'] == 'paid' ? 'Ödendi' : 'Ödenecek'),
+                  Text(_date(row['due_date'])),
+                  Text('${_money(row['grand_total'])} ₺'),
+                  Text((row['description'] ?? '').toString()),
+                  Text((row['accounting_note'] ?? 'İşlem Bekliyor').toString()),
+                ],
+            ],
+            footer: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                'Genel Toplam : ${_money(total)} TL',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
-          subtitle: Text(
-            [
-              _date(row['document_date']),
-              (row['document_no'] ?? 'Fiş / fatura yok').toString(),
-              paid ? 'Ödendi' : 'Ödenecek',
-              if ((row['account_name'] ?? '').toString().isNotEmpty)
-                row['account_name'].toString(),
-            ].join(' · '),
-          ),
-          trailing: Text(
-            '${_money(row['grand_total'])} TL',
-            style: GoogleFonts.inter(fontWeight: FontWeight.w700),
-          ),
-        );
-      },
+        ),
+      ],
     );
   }
 
@@ -178,7 +235,8 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .toList(growable: false);
-    return ListView(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
           spacing: 8,
@@ -216,26 +274,59 @@ class _YazilimExpenseScreenState extends ConsumerState<YazilimExpenseScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        Text('Toplam ${_money(report['total'])} TL · ${report['count'] ?? 0} kayıt'),
-        Text('Ödenen ${_money(report['paid'])} TL · Ödenecek ${_money(report['unpaid'])} TL'),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        Text(
+          'Toplam ${_money(report['total'])} TL · ${report['count'] ?? 0} kayıt · Ödenen ${_money(report['paid'])} TL · Ödenecek ${_money(report['unpaid'])} TL',
+          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
         Text('Hizmete göre', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
-        for (final entry in byService.entries)
-          ListTile(
-            dense: true,
-            title: Text(entry.key),
-            trailing: Text('${_money(entry.value)} TL'),
+        SizedBox(
+          height: 160,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Hizmet', width: 320),
+              YazilimLogoColumn('Tutar', width: 140, align: TextAlign.right),
+            ],
+            rows: [
+              for (final entry in byService.entries)
+                [
+                  Text(entry.key),
+                  Text('${_money(entry.value)} TL'),
+                ],
+            ],
           ),
-        const Divider(),
-        for (final row in rows)
-          ListTile(
-            dense: true,
-            title: Text('${row['supplier_name']} · ${row['service_name']}'),
-            subtitle: Text(_date(row['document_date'])),
-            trailing: Text('${_money(row['line_total'] ?? row['grand_total'])} TL'),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Tarih', width: 110),
+              YazilimLogoColumn('Ad Soyad / Ünvan', width: 240),
+              YazilimLogoColumn('Hizmet Adı', width: 200),
+              YazilimLogoColumn('Tutar', width: 140, align: TextAlign.right),
+            ],
+            rows: [
+              for (final row in rows)
+                [
+                  Text(_date(row['document_date'])),
+                  Text((row['supplier_name'] ?? '—').toString()),
+                  Text((row['service_name'] ?? '—').toString()),
+                  Text('${_money(row['line_total'] ?? row['grand_total'])} TL'),
+                ],
+            ],
+            footer: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                'Genel Toplam : ${_money(report['total'])} TL',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+              ),
+            ),
           ),
+        ),
       ],
     );
   }

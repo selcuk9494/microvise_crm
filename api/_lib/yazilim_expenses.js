@@ -210,7 +210,7 @@ async function listExpenses() {
   const result = await query(`
     select e.id, e.supplier_name, e.document_no, e.document_date, e.due_date,
            e.currency, e.payment_status, e.grand_total, e.category, e.accounting_note,
-           e.receipt_name, a.name as account_name
+           e.description, e.receipt_name, a.name as account_name
     from public.yazilim_expenses e
     left join public.yazilim_money_accounts a on a.id = e.account_id
     order by e.document_date desc, e.created_at desc

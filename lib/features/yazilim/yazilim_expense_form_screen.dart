@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_page_layout.dart';
+import 'yazilim_logo_table.dart';
 
 class YazilimExpenseFormScreen extends ConsumerStatefulWidget {
   const YazilimExpenseFormScreen({super.key, this.expenseId});
@@ -24,25 +25,33 @@ class _ExpenseLine {
   _ExpenseLine({
     this.service = 'Diğer Giderler',
     String quantity = '1',
+    String unit = 'Adet',
     String price = '',
     String tax = '20',
     String discount = '0',
+    String description = '',
   })  : quantity = TextEditingController(text: quantity),
+        unit = TextEditingController(text: unit),
         price = TextEditingController(text: price),
         tax = TextEditingController(text: tax),
-        discount = TextEditingController(text: discount);
+        discount = TextEditingController(text: discount),
+        description = TextEditingController(text: description);
 
   String service;
   final TextEditingController quantity;
+  final TextEditingController unit;
   final TextEditingController price;
   final TextEditingController tax;
   final TextEditingController discount;
+  final TextEditingController description;
 
   void dispose() {
     quantity.dispose();
+    unit.dispose();
     price.dispose();
     tax.dispose();
     discount.dispose();
+    description.dispose();
   }
 }
 
@@ -55,7 +64,8 @@ class _YazilimExpenseFormScreenState
   final _note = TextEditingController();
   DateTime _date = DateTime.now();
   DateTime? _due;
-  String _payment = 'unpaid';
+  String _payment = 'paid';
+  bool _showNote = false;
   String? _accountId;
   List<Map<String, dynamic>> _accounts = const [];
   List<String> _services = const ['Diğer Giderler'];
@@ -90,16 +100,25 @@ class _YazilimExpenseFormScreenState
   double _num(String value) =>
       double.tryParse(value.trim().replaceAll(',', '.')) ?? 0;
 
-  ({double subtotal, double tax, double total}) get _totals {
+  ({double subtotal, double discount, double tax, double total}) get _totals {
     var subtotal = 0.0;
+    var discount = 0.0;
     var tax = 0.0;
     for (final line in _lines) {
       final gross = _num(line.quantity.text) * _num(line.price.text);
-      final net = gross * (1 - _num(line.discount.text) / 100);
+      final lineDiscount = gross * _num(line.discount.text) / 100;
+      final net = gross - lineDiscount;
+      discount += lineDiscount;
       subtotal += net;
       tax += net * _num(line.tax.text) / 100;
     }
-    return (subtotal: subtotal, tax: tax, total: subtotal + tax);
+    return (subtotal: subtotal, discount: discount, tax: tax, total: subtotal + tax);
+  }
+
+  double _lineTotal(_ExpenseLine line) {
+    final gross = _num(line.quantity.text) * _num(line.price.text);
+    final net = gross * (1 - _num(line.discount.text) / 100);
+    return net + net * _num(line.tax.text) / 100;
   }
 
   Future<void> _load() async {
@@ -135,6 +154,7 @@ class _YazilimExpenseFormScreenState
         _description.text = (expense['description'] ?? '').toString();
         _category.text = (expense['category'] ?? '').toString();
         _note.text = (expense['accounting_note'] ?? '').toString();
+        _showNote = _note.text.trim().isNotEmpty;
         _payment = (expense['payment_status'] ?? 'unpaid').toString();
         _accountId = expense['account_id']?.toString();
         _receiptName = expense['receipt_name']?.toString();
@@ -155,9 +175,11 @@ class _YazilimExpenseFormScreenState
               return _ExpenseLine(
                 service: (item['service_name'] ?? 'Diğer Giderler').toString(),
                 quantity: '${item['quantity'] ?? 1}',
+                unit: (item['unit'] ?? 'Adet').toString(),
                 price: '${item['unit_price'] ?? ''}',
                 tax: '${item['tax_rate'] ?? 20}',
                 discount: '${item['discount_rate'] ?? 0}',
+                description: (item['description'] ?? '').toString(),
               );
             }));
         }
@@ -269,9 +291,11 @@ class _YazilimExpenseFormScreenState
               {
                 'service_name': line.service,
                 'quantity': _num(line.quantity.text),
+                'unit': line.unit.text.trim().isEmpty ? 'Adet' : line.unit.text.trim(),
                 'unit_price': _num(line.price.text),
                 'tax_rate': _num(line.tax.text),
                 'discount_rate': _num(line.discount.text),
+                'description': line.description.text.trim(),
               },
           ],
           if (_receiptBase64 != null) 'receiptBase64': _receiptBase64,
@@ -327,184 +351,434 @@ class _YazilimExpenseFormScreenState
     final totals = _totals;
     final money = NumberFormat('#,##0.00', 'tr_TR');
     return AppPageLayout(
-      title: widget.expenseId == null ? 'Yeni gider' : 'Gider',
-      subtitle: 'Hizmet ve masraf',
+      title: 'Giderler > Hizmet & Masraf',
+      subtitle: widget.expenseId == null ? 'Alınan hizmet ve masraf girişi' : 'Gider düzenle',
       actions: [
+        YazilimLogoButton(
+          label: _reading ? 'Fiş okunuyor' : 'Fiş Ekle',
+          color: const Color(0xFF26C6DA),
+          icon: Icons.description_outlined,
+          onPressed: _reading ? null : _pickReceipt,
+        ),
+        YazilimLogoButton(
+          label: 'Resim Ekle',
+          color: const Color(0xFF26C6DA),
+          icon: Icons.image_outlined,
+          onPressed: _reading ? null : _pickReceipt,
+        ),
+        YazilimLogoButton(
+          label: _saving ? 'Kaydediliyor' : 'Kaydet',
+          color: const Color(0xFF5E35B1),
+          icon: Icons.save_outlined,
+          onPressed: _saving ? null : _save,
+        ),
+        OutlinedButton(
+          onPressed: () => context.pop(false),
+          child: const Text('Vazgeç'),
+        ),
+        YazilimLogoButton(
+          label: 'Muhasebe Notu',
+          color: const Color(0xFF5E35B1),
+          icon: Icons.sticky_note_2_outlined,
+          onPressed: () => setState(() => _showNote = !_showNote),
+        ),
         if (widget.expenseId != null)
           OutlinedButton(onPressed: _delete, child: const Text('Sil')),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Kaydediliyor' : 'Kaydet'),
-        ),
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(child: Text(_error!))
-              : ListView(
+              : Theme(
+                  data: yazilimLogoTheme(),
+                  child: YazilimLogoSurface(
+                  child: ListView(
                   children: [
-                    TextField(
-                      controller: _supplier,
-                      decoration: const InputDecoration(labelText: 'Mal / Hizmet Veren'),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        OutlinedButton(
-                          onPressed: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _date,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2100),
-                            );
-                            if (picked != null) setState(() => _date = picked);
-                          },
-                          child: Text('Tarih ${DateFormat('dd.MM.yyyy').format(_date)}'),
-                        ),
-                        SizedBox(
-                          width: 180,
-                          child: TextField(
-                            controller: _documentNo,
-                            decoration: const InputDecoration(labelText: 'Fiş / Fatura No'),
-                          ),
-                        ),
-                        DropdownButton<String>(
-                          value: _payment,
-                          items: const [
-                            DropdownMenuItem(value: 'unpaid', child: Text('Ödenecek')),
-                            DropdownMenuItem(value: 'paid', child: Text('Ödendi')),
-                          ],
-                          onChanged: (value) {
-                            if (value != null) setState(() => _payment = value);
-                          },
-                        ),
-                        if (_payment == 'paid')
-                          DropdownButton<String>(
-                            value: _accounts.any((row) => '${row['id']}' == _accountId)
-                                ? _accountId
-                                : null,
-                            hint: const Text('Kasa / banka'),
-                            items: [
-                              for (final account in _accounts)
-                                DropdownMenuItem(
-                                  value: '${account['id']}',
-                                  child: Text('${account['name']}'),
+                    _formCard(
+                      child: Column(
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _logoField(
+                                  'Mal / Hizmet Veren',
+                                  TextField(
+                                    controller: _supplier,
+                                    decoration: const InputDecoration(
+                                      hintText: 'Firma Ünvanı / Adı Soyadı *',
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                  ),
                                 ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: _logoField(
+                                  'Döviz',
+                                  const InputDecorator(
+                                    decoration: InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    child: Text('TL'),
+                                  ),
+                                ),
+                              ),
                             ],
-                            onChanged: (value) => setState(() => _accountId = value),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    for (var i = 0; i < _lines.length; i++) _lineCard(i),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: () => setState(() => _lines.add(_ExpenseLine())),
-                        child: const Text('Satır ekle'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: _reading ? null : _pickReceipt,
-                      child: Text(
-                        _reading
-                            ? 'Fiş okunuyor'
-                            : (_receiptName == null ? 'Fiş / resim ekle ve oku' : _receiptName!),
+                          const SizedBox(height: 12),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _logoField(
+                                  'Fiş / Fatura Tarihi',
+                                  InkWell(
+                                    onTap: () async {
+                                      final picked = await showDatePicker(
+                                        context: context,
+                                        initialDate: _date,
+                                        firstDate: DateTime(2020),
+                                        lastDate: DateTime(2100),
+                                      );
+                                      if (picked != null) setState(() => _date = picked);
+                                    },
+                                    child: InputDecorator(
+                                      decoration: const InputDecoration(
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                        suffixIcon: Icon(Icons.calendar_today, size: 16),
+                                      ),
+                                      child: Text(DateFormat('dd.MM.yyyy').format(_date)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: _logoField(
+                                  'Ödeme Durumu',
+                                  RadioGroup<String>(
+                                    groupValue: _payment,
+                                    onChanged: (value) {
+                                      if (value != null) setState(() => _payment = value);
+                                    },
+                                    child: const Row(
+                                      children: [
+                                        Radio<String>(value: 'paid'),
+                                        Text('Ödendi'),
+                                        Radio<String>(value: 'unpaid'),
+                                        Text('Ödenecek'),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _logoField(
+                                  'Fiş / Fatura No',
+                                  TextField(
+                                    controller: _documentNo,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: _logoField(
+                                  'Ödeme Kasa ya da Bankası',
+                                  InputDecorator(
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    child: DropdownButtonHideUnderline(
+                                      child: DropdownButton<String>(
+                                        isExpanded: true,
+                                        value: _accounts.any((row) => '${row['id']}' == _accountId) ? _accountId : null,
+                                        hint: const Text('Kasa / Banka Adı *'),
+                                        items: [
+                                          for (final account in _accounts)
+                                            DropdownMenuItem(
+                                              value: '${account['id']}',
+                                              child: Text('${account['name']}'),
+                                            ),
+                                        ],
+                                        onChanged: _payment == 'paid'
+                                            ? (value) => setState(() => _accountId = value)
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _logoField(
+                                  'Vade Tarihi',
+                                  InkWell(
+                                    onTap: () async {
+                                      final picked = await showDatePicker(
+                                        context: context,
+                                        initialDate: _due ?? _date,
+                                        firstDate: DateTime(2020),
+                                        lastDate: DateTime(2100),
+                                      );
+                                      if (picked != null) setState(() => _due = picked);
+                                    },
+                                    child: InputDecorator(
+                                      decoration: const InputDecoration(
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                        suffixIcon: Icon(Icons.calendar_today, size: 16),
+                                      ),
+                                      child: Text(
+                                        _due == null ? '' : DateFormat('dd.MM.yyyy').format(_due!),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              const Expanded(child: SizedBox.shrink()),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _description,
-                      decoration: const InputDecoration(labelText: 'Açıklama'),
+                    _lineTable(money),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: YazilimLogoButton(
+                        label: 'Ekle',
+                        color: const Color(0xFFF9A825),
+                        icon: Icons.add,
+                        onPressed: () => setState(() => _lines.add(_ExpenseLine())),
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _category,
-                      decoration: const InputDecoration(labelText: 'Kategori'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _note,
-                      decoration: const InputDecoration(labelText: 'Muhasebe notu'),
-                    ),
-                    const SizedBox(height: 16),
-                    Text('Ara toplam ${money.format(totals.subtotal)} TL'),
-                    Text('KDV ${money.format(totals.tax)} TL'),
-                    Text(
-                      'Genel toplam ${money.format(totals.total)} TL',
-                      style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+                    if (_receiptName != null) ...[
+                      const SizedBox(height: 8),
+                      Text('Eklenen fiş: $_receiptName'),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _formCard(
+                            child: Column(
+                              children: [
+                                TextField(
+                                  controller: _description,
+                                  maxLines: 4,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Açıklama',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: _category,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Kategori',
+                                    hintText: 'Anahtar kelime ekleyin...',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                                if (_showNote) ...[
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: _note,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Muhasebe Notu',
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        SizedBox(
+                          width: 320,
+                          child: _formCard(
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                                  color: const Color(0xFFF3F4F6),
+                                  child: Text(
+                                    'Tutar (TL)',
+                                    textAlign: TextAlign.right,
+                                    style: GoogleFonts.inter(
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF111827),
+                                    ),
+                                  ),
+                                ),
+                                _totalRow('Ara Toplam', money.format(totals.subtotal)),
+                                _totalRow('Toplam İndirim', money.format(totals.discount)),
+                                _totalRow('Toplam KDV Tutarı', money.format(totals.tax)),
+                                const Divider(),
+                                _totalRow('Genel Toplam', money.format(totals.total), bold: true),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
+                ),
+                  ),
                 ),
     );
   }
 
-  Widget _lineCard(int index) {
-    final line = _lines[index];
+  Widget _logoField(String label, Widget child) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 150,
+          child: Text(label, style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF374151))),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+
+  Widget _formCard({required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _totalRow(String label, String value, {bool bold = false}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
         children: [
-          DropdownButton<String>(
-            value: _services.contains(line.service) ? line.service : _services.first,
-            items: [
-              for (final service in _services)
-                DropdownMenuItem(value: service, child: Text(service)),
-            ],
-            onChanged: (value) {
-              if (value != null) setState(() => line.service = value);
-            },
-          ),
-          SizedBox(
-            width: 70,
-            child: TextField(
-              controller: line.quantity,
-              decoration: const InputDecoration(labelText: 'Miktar'),
-              onChanged: (_) => setState(() {}),
+          Expanded(
+            child: Text(
+              label,
+              style: GoogleFonts.inter(
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                color: const Color(0xFF111827),
+              ),
             ),
           ),
-          SizedBox(
-            width: 110,
-            child: TextField(
-              controller: line.price,
-              decoration: const InputDecoration(labelText: 'Fiyat'),
-              onChanged: (_) => setState(() {}),
+          Text(
+            '$value  ₺',
+            style: GoogleFonts.inter(
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+              color: const Color(0xFF111827),
             ),
           ),
-          SizedBox(
-            width: 70,
-            child: TextField(
-              controller: line.tax,
-              decoration: const InputDecoration(labelText: 'KDV'),
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-          SizedBox(
-            width: 80,
-            child: TextField(
-              controller: line.discount,
-              decoration: const InputDecoration(labelText: 'İndirim'),
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-          if (_lines.length > 1)
-            IconButton(
-              onPressed: () {
-                setState(() {
-                  line.dispose();
-                  _lines.removeAt(index);
-                });
-              },
-              icon: const Icon(Icons.close),
+        ],
+      ),
+    );
+  }
+
+  Widget _lineTable(NumberFormat money) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        headingRowColor: WidgetStateProperty.all(const Color(0xFFF3F4F6)),
+        columns: const [
+          DataColumn(label: Text('#')),
+          DataColumn(label: Text('Hizmet Adı')),
+          DataColumn(label: Text('Miktar')),
+          DataColumn(label: Text('Birimi')),
+          DataColumn(label: Text('Vergiler Hariç Birim Fiyat')),
+          DataColumn(label: Text('Vergiler Dahil Birim Fiyat')),
+          DataColumn(label: Text('Vergi')),
+          DataColumn(label: Text('İndirim')),
+          DataColumn(label: Text('İndirim Tipi')),
+          DataColumn(label: Text('Toplam')),
+          DataColumn(label: Text('Açıklama')),
+          DataColumn(label: Text('')),
+        ],
+        rows: [
+          for (var i = 0; i < _lines.length; i++)
+            DataRow(
+              cells: [
+                DataCell(Text('${i + 1}')),
+                DataCell(
+                  DropdownButton<String>(
+                    value: _services.contains(_lines[i].service) ? _lines[i].service : _services.first,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final service in _services)
+                        DropdownMenuItem(value: service, child: Text(service)),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setState(() => _lines[i].service = value);
+                    },
+                  ),
+                ),
+                DataCell(_miniField(_lines[i].quantity)),
+                DataCell(_miniField(_lines[i].unit, width: 70)),
+                DataCell(_miniField(_lines[i].price, width: 110)),
+                DataCell(Text('${money.format(_num(_lines[i].price.text) * (1 + _num(_lines[i].tax.text) / 100))} ₺')),
+                DataCell(_miniField(_lines[i].tax, width: 60)),
+                DataCell(_miniField(_lines[i].discount, width: 70)),
+                const DataCell(Text('Oran')),
+                DataCell(Text('${money.format(_lineTotal(_lines[i]))} ₺')),
+                DataCell(_miniField(_lines[i].description, width: 160, numeric: false)),
+                DataCell(
+                  _lines.length > 1
+                      ? IconButton(
+                          onPressed: () {
+                            setState(() {
+                              _lines[i].dispose();
+                              _lines.removeAt(i);
+                            });
+                          },
+                          icon: const Icon(Icons.close, size: 18),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _miniField(TextEditingController controller, {double width = 70, bool numeric = true}) {
+    return SizedBox(
+      width: width,
+      child: TextField(
+        controller: controller,
+        decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+        onChanged: numeric ? (_) => setState(() {}) : null,
       ),
     );
   }

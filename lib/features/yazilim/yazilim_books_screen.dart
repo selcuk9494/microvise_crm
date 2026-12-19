@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/app_page_layout.dart';
+import 'yazilim_logo_table.dart';
 
 class YazilimBooksScreen extends ConsumerStatefulWidget {
   const YazilimBooksScreen({super.key, required this.section});
@@ -21,6 +22,9 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
   Map<String, dynamic> _data = const {};
   late int _year;
   late int _month;
+  String _moneyTab = 'kasa';
+  String _moneyQuery = '';
+  final Set<String> _closedBanks = {};
 
   @override
   void initState() {
@@ -187,73 +191,279 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
             child: Text('${_month.toString().padLeft(2, '0')}.$_year'),
           ),
         if (widget.section == 'para')
-          FilledButton(onPressed: _addMovement, child: const Text('Hareket')),
+          YazilimLogoButton(
+            label: 'Hareket',
+            color: const Color(0xFF5E35B1),
+            onPressed: _addMovement,
+          ),
         if (widget.section == 'para')
-          OutlinedButton(onPressed: _transfer, child: const Text('Virman')),
+          YazilimLogoButton(
+            label: 'Virman',
+            color: const Color(0xFFC62828),
+            onPressed: _transfer,
+          ),
         if (widget.section == 'stok')
-          FilledButton(onPressed: _addCatalog, child: const Text('Yeni kart')),
+          YazilimLogoButton(
+            label: 'Yeni kart',
+            color: const Color(0xFFC62828),
+            onPressed: _addCatalog,
+          ),
         if (widget.section == 'resmi')
-          FilledButton(onPressed: _addPayroll, child: const Text('Bordro satırı')),
+          YazilimLogoButton(
+            label: 'Bordro satırı',
+            color: const Color(0xFFC62828),
+            onPressed: _addPayroll,
+          ),
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(child: Text(_error!))
-              : switch (widget.section) {
-                  'stok' => _stockBody(),
-                  'e_fatura' => _einvoiceBody(),
-                  'resmi' => _officialBody(),
-                  'aylik_rapor' => _reportBody(),
-                  _ => _moneyBody(),
-                },
+              : Theme(
+                  data: yazilimLogoTheme(),
+                  child: YazilimLogoSurface(
+                    child: switch (widget.section) {
+                      'stok' => _stockBody(),
+                      'e_fatura' => _einvoiceBody(),
+                      'resmi' => _officialBody(),
+                      'aylik_rapor' => _reportBody(),
+                      _ => _moneyBody(),
+                    },
+                  ),
+                ),
     );
+  }
+
+  String _bankCode(Map<String, dynamic> row) {
+    final iban = (row['iban'] ?? '').toString().replaceAll(' ', '');
+    if (iban.length >= 9) {
+      return iban.substring(4, 9).replaceFirst(RegExp(r'^0+'), '').padLeft(4, '0');
+    }
+    final name = (row['bank_name'] ?? row['name'] ?? '').toString().toUpperCase();
+    if (name.contains('KUVEYT')) return '0205';
+    if (name.contains('HALK')) return '0012';
+    return '—';
+  }
+
+  String _bankTitle(Map<String, dynamic> row) {
+    final bank = (row['bank_name'] ?? '').toString();
+    if (bank.toUpperCase().contains('KUVEYT')) return 'KUVEYT TÜRK KATILIM BANKASI A.Ş.';
+    if (bank.toUpperCase().contains('HALK')) return 'TÜRKİYE HALK BANKASI A.Ş.';
+    return bank.isEmpty ? (row['name'] ?? '—').toString() : bank;
+  }
+
+  String _branchCode(Map<String, dynamic> row) {
+    final title = _bankTitle(row);
+    if (title.contains('KUVEYT')) return '00253';
+    if (title.contains('HALK')) return '01549';
+    return '—';
+  }
+
+  String _branchName(Map<String, dynamic> row) {
+    final title = _bankTitle(row);
+    if (title.contains('KUVEYT')) return 'KARATAŞ / GAZİANTEP';
+    if (title.contains('HALK')) return 'KARATAŞ ŞUBESİ / GAZİANTEP';
+    return '—';
   }
 
   Widget _moneyBody() {
     final accounts = _maps(_data['accounts']);
+    final query = _moneyQuery.trim().toLowerCase();
+    final cash = accounts.where((row) {
+      if (row['kind'] != 'cash') return false;
+      if (query.isEmpty) return true;
+      return '${row['name']}'.toLowerCase().contains(query);
+    }).toList(growable: false);
+    final banks = accounts.where((row) => row['kind'] != 'cash').toList(growable: false);
+    final bankGroups = <String, List<Map<String, dynamic>>>{};
+    for (final row in banks) {
+      final key = _bankTitle(row);
+      if (query.isNotEmpty &&
+          !key.toLowerCase().contains(query) &&
+          !'${row['name']}'.toLowerCase().contains(query) &&
+          !'${row['iban']}'.toLowerCase().contains(query)) {
+        continue;
+      }
+      bankGroups.putIfAbsent(key, () => []).add(row);
+    }
     final movements = _maps(_data['movements']);
-    return ListView(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Açılış bakiyeleri 19.12.2026 Logo İşbaşı görüntüsüdür. Sonraki tahsilat ve ödemeler bu deftere işlenir.',
-          style: GoogleFonts.inter(color: const Color(0xFF64748B)),
-        ),
-        const SizedBox(height: 12),
-        for (final account in accounts)
-          ListTile(
-            title: Text(
-              (account['name'] ?? '').toString(),
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              [
-                account['kind'] == 'cash' ? 'Kasa' : 'Banka',
-                (account['currency'] ?? 'TRY').toString(),
-                if ((account['iban'] ?? '').toString().isNotEmpty) account['iban'].toString(),
-              ].join(' · '),
-            ),
-            trailing: Text(
-              '${_money(account['balance'])} ${account['currency'] == 'USD' ? 'USD' : 'TL'}',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w700),
-            ),
-          ),
-        const Divider(),
-        Text('Hareketler', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        if (movements.isEmpty)
-          const ListTile(title: Text('Henüz hareket yok.')),
-        for (final row in movements)
-          ListTile(
-            dense: true,
-            title: Text((row['description'] ?? row['account_name'] ?? 'Hareket').toString()),
-            subtitle: Text('${_date(row['moved_on'])} · ${row['account_name']}'),
-            trailing: Text(
-              '${row['direction'] == 'out' ? '-' : '+'}${_money(row['amount'])}',
-              style: GoogleFonts.inter(
-                fontWeight: FontWeight.w700,
-                color: row['direction'] == 'out'
-                    ? const Color(0xFFB91C1C)
-                    : const Color(0xFF047857),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final tab in const [
+              ('kasa', 'Kasalar'),
+              ('banka', 'Banka Hesapları'),
+              ('hareket', 'Hareketler'),
+            ])
+              ChoiceChip(
+                label: Text(tab.$2),
+                selected: _moneyTab == tab.$1,
+                onSelected: (_) => setState(() => _moneyTab = tab.$1),
               ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_moneyTab != 'hareket')
+          TextField(
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search, size: 18),
+              hintText: _moneyTab == 'kasa'
+                  ? 'Kasa Adı ile Ara...'
+                  : 'Banka Adı, Şube Kodu veya Şube Adı ile Ara',
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (value) => setState(() => _moneyQuery = value),
+          ),
+        if (_moneyTab != 'hareket') const SizedBox(height: 10),
+        if (_moneyTab == 'kasa')
+          Expanded(
+            child: YazilimLogoTable(
+              emptyText: 'Kayıt bulunamadı',
+              columns: const [
+                YazilimLogoColumn('İşlemler', width: 110),
+                YazilimLogoColumn('Kasa Adı', width: 280),
+                YazilimLogoColumn('Kasa Bakiyesi', width: 160, align: TextAlign.right),
+                YazilimLogoColumn('Döviz Cinsi', width: 120),
+                YazilimLogoColumn('Aktif mi?', width: 100),
+              ],
+              rows: [
+                for (final row in cash)
+                  [
+                    TextButton(onPressed: _addMovement, child: const Text('Hareket')),
+                    Text((row['name'] ?? '').toString()),
+                    Text('${_money(row['balance'])} ₺'),
+                    Text(row['currency'] == 'USD' ? 'USD' : 'TL'),
+                    const Text('Aktif'),
+                  ],
+              ],
+              footer: Text('1 / 1 (${cash.length} kayıt)'),
+            ),
+          )
+        else if (_moneyTab == 'banka')
+          Expanded(
+            child: ListView(
+              children: [
+                for (final entry in bankGroups.entries) ...[
+                  SizedBox(
+                    height: 82,
+                    child: YazilimLogoTable(
+                    emptyText: 'Kayıt bulunamadı',
+                    columns: const [
+                      YazilimLogoColumn('İşlemler', width: 90),
+                      YazilimLogoColumn('Banka Kodu', width: 110),
+                      YazilimLogoColumn('Ad', width: 280),
+                      YazilimLogoColumn('Şube Kodu', width: 110),
+                      YazilimLogoColumn('Şube Adı', width: 220),
+                      YazilimLogoColumn('Bakiye', width: 140, align: TextAlign.right),
+                      YazilimLogoColumn('Telefon', width: 110),
+                      YazilimLogoColumn('Yetkili Kişi', width: 130),
+                      YazilimLogoColumn('Aktif mi?', width: 90),
+                    ],
+                    rows: [
+                      [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            if (_closedBanks.contains(entry.key)) {
+                              _closedBanks.remove(entry.key);
+                            } else {
+                              _closedBanks.add(entry.key);
+                            }
+                          }),
+                          icon: Icon(
+                            _closedBanks.contains(entry.key)
+                                ? Icons.chevron_right
+                                : Icons.expand_more,
+                            size: 18,
+                          ),
+                        ),
+                        Text(_bankCode(entry.value.first)),
+                        Text(entry.key),
+                        Text(_branchCode(entry.value.first)),
+                        Text(_branchName(entry.value.first)),
+                        Text(
+                          '${_money(entry.value.fold<double>(0, (sum, row) => sum + (double.tryParse('${row['balance']}') ?? 0)))} ₺',
+                        ),
+                        const Text(''),
+                        const Text(''),
+                        const Text('Aktif'),
+                      ],
+                    ],
+                    ),
+                  ),
+                  if (!_closedBanks.contains(entry.key))
+                    Padding(
+                      padding: const EdgeInsets.only(left: 28, bottom: 12),
+                      child: SizedBox(
+                        height: 46.0 + (entry.value.length * 42),
+                        child: YazilimLogoTable(
+                          emptyText: 'Kayıt bulunamadı',
+                          columns: const [
+                            YazilimLogoColumn('İşlemler', width: 110),
+                            YazilimLogoColumn('Hesap Adı', width: 280),
+                            YazilimLogoColumn('Hesap No', width: 100),
+                            YazilimLogoColumn('IBAN', width: 280),
+                            YazilimLogoColumn('Döviz Bakiye', width: 130, align: TextAlign.right),
+                            YazilimLogoColumn('Bakiye', width: 130, align: TextAlign.right),
+                            YazilimLogoColumn('Aktif mi?', width: 90),
+                          ],
+                          rows: [
+                            for (final row in entry.value)
+                              [
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  onPressed: _addMovement,
+                                  child: const Text('Hareket'),
+                                ),
+                                Text((row['name'] ?? '').toString()),
+                                const Text('0000'),
+                                Text((row['iban'] ?? '—').toString()),
+                                Text('${_money(row['balance'])} ${row['currency'] == 'USD' ? 'USD' : '₺'}'),
+                                Text('${_money(row['balance'])} ₺'),
+                                const Text('Aktif'),
+                              ],
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+                if (bankGroups.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: Text('Kayıt bulunamadı')),
+                  ),
+                Text('1 / 1 (${bankGroups.length} kayıt)'),
+              ],
+            ),
+          )
+        else
+          Expanded(
+            child: YazilimLogoTable(
+              emptyText: 'Kayıt bulunamadı',
+              columns: const [
+                YazilimLogoColumn('Tarih', width: 110),
+                YazilimLogoColumn('Hesap', width: 280),
+                YazilimLogoColumn('Açıklama', width: 320),
+                YazilimLogoColumn('Giriş / Çıkış', width: 120),
+                YazilimLogoColumn('Tutar', width: 140, align: TextAlign.right),
+              ],
+              rows: [
+                for (final row in movements)
+                  [
+                    Text(_date(row['moved_on'])),
+                    Text((row['account_name'] ?? '').toString()),
+                    Text((row['description'] ?? '—').toString()),
+                    Text(row['direction'] == 'out' ? 'Çıkış' : 'Giriş'),
+                    Text('${row['direction'] == 'out' ? '-' : '+'}${_money(row['amount'])}'),
+                  ],
+              ],
             ),
           ),
       ],
@@ -263,74 +473,110 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
   Widget _stockBody() {
     final items = _maps(_data['items']);
     final moves = _maps(_data['moves']);
-    return ListView(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (items.isEmpty) const ListTile(title: Text('Henüz stok veya hizmet kartı yok.')),
-        for (final item in items)
-          ListTile(
-            title: Text(
-              '${item['name']} · ${item['code']}',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              [
-                item['kind'] == 'product' ? 'Ürün' : 'Hizmet',
-                'KDV %${item['vat_rate']}',
-                'Satış ${_money(item['sale_price'])}',
-                if (item['kind'] == 'product') 'Stok ${item['stock_qty']}',
-              ].join(' · '),
-            ),
-            trailing: item['kind'] == 'product'
-                ? TextButton(
-                    onPressed: () => _stockMove(item),
-                    child: const Text('Hareket'),
-                  )
-                : null,
+        Expanded(
+          flex: 3,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('İşlemler', width: 100),
+              YazilimLogoColumn('Kod', width: 140),
+              YazilimLogoColumn('Ad', width: 240),
+              YazilimLogoColumn('Tür', width: 90),
+              YazilimLogoColumn('Birim', width: 80),
+              YazilimLogoColumn('KDV', width: 70),
+              YazilimLogoColumn('Satış', width: 110, align: TextAlign.right),
+              YazilimLogoColumn('Stok', width: 90, align: TextAlign.right),
+            ],
+            rows: [
+              for (final item in items)
+                [
+                  item['kind'] == 'product'
+                      ? TextButton(onPressed: () => _stockMove(item), child: const Text('Hareket'))
+                      : const Text('—'),
+                  Text((item['code'] ?? '').toString()),
+                  Text((item['name'] ?? '').toString()),
+                  Text(item['kind'] == 'product' ? 'Ürün' : 'Hizmet'),
+                  Text((item['unit'] ?? 'Adet').toString()),
+                  Text('${item['vat_rate']}'),
+                  Text(_money(item['sale_price'])),
+                  Text(item['kind'] == 'product' ? '${item['stock_qty']}' : '—'),
+                ],
+            ],
           ),
-        const Divider(),
+        ),
+        const SizedBox(height: 12),
         Text('Stok hareketleri', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        for (final row in moves)
-          ListTile(
-            dense: true,
-            title: Text('${row['name']} · ${row['direction'] == 'out' ? 'Çıkış' : 'Giriş'}'),
-            subtitle: Text(_date(row['moved_on'])),
-            trailing: Text('${row['quantity']}'),
+        const SizedBox(height: 8),
+        Expanded(
+          flex: 2,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Tarih', width: 110),
+              YazilimLogoColumn('Kod', width: 140),
+              YazilimLogoColumn('Ad', width: 240),
+              YazilimLogoColumn('Yön', width: 90),
+              YazilimLogoColumn('Miktar', width: 90, align: TextAlign.right),
+            ],
+            rows: [
+              for (final row in moves)
+                [
+                  Text(_date(row['moved_on'])),
+                  Text((row['code'] ?? '').toString()),
+                  Text((row['name'] ?? '').toString()),
+                  Text(row['direction'] == 'out' ? 'Çıkış' : 'Giriş'),
+                  Text('${row['quantity']}'),
+                ],
+            ],
           ),
+        ),
       ],
     );
   }
 
   Widget _einvoiceBody() {
     final invoices = _maps(_data['invoices']);
-    return ListView(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           'GİB gönderimi şimdilik Logo İşbaşı üzerinden sürer. Bu liste yalnız Türkiye Yazılım belgeleridir.',
           style: GoogleFonts.inter(color: const Color(0xFF64748B)),
         ),
         const SizedBox(height: 8),
-        if (invoices.isEmpty) const ListTile(title: Text('Yazılım e-belgesi yok.')),
-        for (final row in invoices)
-          ListTile(
-            title: Text(
-              '${row['invoice_number']} · ${row['customer_name']}',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              [
-                _date(row['invoice_date']),
-                (row['status'] ?? '').toString(),
-                if ((row['logo_invoice_number'] ?? '').toString().isNotEmpty)
-                  'Logo ${row['logo_invoice_number']}',
-                if ((row['logo_status'] ?? '').toString().isNotEmpty) row['logo_status'].toString(),
-                if ((row['logo_error'] ?? '').toString().isNotEmpty) 'Logo hata',
-              ].join(' · '),
-            ),
-            trailing: Text(
-              '${_money(row['grand_total'])} ${row['currency'] == 'TRY' ? 'TL' : row['currency']}',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w700),
-            ),
+        Expanded(
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Fatura Numarası', width: 150),
+              YazilimLogoColumn('Müşteri', width: 240),
+              YazilimLogoColumn('Tarih', width: 110),
+              YazilimLogoColumn('Tutar', width: 130, align: TextAlign.right),
+              YazilimLogoColumn('Durum', width: 100),
+              YazilimLogoColumn('Logo No', width: 160),
+              YazilimLogoColumn('Logo Durum', width: 180),
+            ],
+            rows: [
+              for (final row in invoices)
+                [
+                  Text((row['invoice_number'] ?? '').toString()),
+                  Text((row['customer_name'] ?? '').toString()),
+                  Text(_date(row['invoice_date'])),
+                  Text('${_money(row['grand_total'])} ${row['currency'] == 'TRY' ? 'TL' : row['currency']}'),
+                  Text((row['status'] ?? '').toString()),
+                  Text((row['logo_invoice_number'] ?? '—').toString()),
+                  Text(
+                    (row['logo_error'] ?? '').toString().isNotEmpty
+                        ? 'Logo hata'
+                        : (row['logo_status'] ?? '—').toString(),
+                  ),
+                ],
+            ],
           ),
+        ),
       ],
     );
   }
@@ -338,46 +584,74 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
   Widget _officialBody() {
     final official = _maps(_data['official']);
     final payroll = _maps(_data['payroll']);
-    return ListView(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           'Bu ekran beyannameyi GİB veya SGK’ya göndermez. Tutarı kaydeder, vadeyi izler, kasadan veya bankadan öder ve muhasebe raporuna yazar.',
           style: GoogleFonts.inter(color: const Color(0xFF64748B)),
         ),
         const SizedBox(height: 8),
-        for (final row in official)
-          ListTile(
-            title: Text(
-              (row['title'] ?? '').toString(),
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              'Vade ${_date(row['due_date'])} · ${row['status'] == 'paid' ? 'Ödendi' : 'Açık'}'
-              '${(row['account_name'] ?? '').toString().isEmpty ? '' : ' · ${row['account_name']}'}',
-            ),
-            trailing: Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('${_money(row['amount'])} TL', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-                if (row['status'] != 'paid')
-                  TextButton(onPressed: () => _editOfficial(row), child: const Text('Tutar')),
-                if (row['status'] != 'paid')
-                  FilledButton(onPressed: () => _payOfficial(row), child: const Text('Öde')),
-              ],
-            ),
+        Expanded(
+          flex: 3,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('İşlemler', width: 150),
+              YazilimLogoColumn('Ödeme', width: 280),
+              YazilimLogoColumn('Vade', width: 110),
+              YazilimLogoColumn('Durum', width: 100),
+              YazilimLogoColumn('Hesap', width: 220),
+              YazilimLogoColumn('Tutar', width: 120, align: TextAlign.right),
+            ],
+            rows: [
+              for (final row in official)
+                [
+                  row['status'] == 'paid'
+                      ? const Text('—')
+                      : Row(
+                          children: [
+                            TextButton(onPressed: () => _editOfficial(row), child: const Text('Tutar')),
+                            TextButton(onPressed: () => _payOfficial(row), child: const Text('Öde')),
+                          ],
+                        ),
+                  Text((row['title'] ?? '').toString()),
+                  Text(_date(row['due_date'])),
+                  Text(row['status'] == 'paid' ? 'Ödendi' : 'Açık'),
+                  Text((row['account_name'] ?? '—').toString()),
+                  Text('${_money(row['amount'])} TL'),
+                ],
+            ],
           ),
-        const Divider(),
+        ),
+        const SizedBox(height: 12),
         Text('Personel bordrosu', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        if (payroll.isEmpty) const ListTile(title: Text('Bu ay bordro satırı yok.')),
-        for (final row in payroll)
-          ListTile(
-            dense: true,
-            title: Text((row['person_name'] ?? '').toString()),
-            subtitle: Text(
-              'Brüt ${_money(row['gross'])} · SGK ${_money((double.tryParse('${row['sgk_employee']}') ?? 0) + (double.tryParse('${row['sgk_employer']}') ?? 0))} · Net ${_money(row['net_pay'])}',
-            ),
+        const SizedBox(height: 8),
+        Expanded(
+          flex: 2,
+          child: YazilimLogoTable(
+            emptyText: 'Bu ay bordro satırı yok.',
+            columns: const [
+              YazilimLogoColumn('Personel', width: 200),
+              YazilimLogoColumn('Brüt', width: 110, align: TextAlign.right),
+              YazilimLogoColumn('SGK', width: 110, align: TextAlign.right),
+              YazilimLogoColumn('Gelir Vergisi', width: 120, align: TextAlign.right),
+              YazilimLogoColumn('Damga', width: 100, align: TextAlign.right),
+              YazilimLogoColumn('Net', width: 110, align: TextAlign.right),
+            ],
+            rows: [
+              for (final row in payroll)
+                [
+                  Text((row['person_name'] ?? '').toString()),
+                  Text(_money(row['gross'])),
+                  Text(_money((double.tryParse('${row['sgk_employee']}') ?? 0) + (double.tryParse('${row['sgk_employer']}') ?? 0))),
+                  Text(_money(row['income_tax'])),
+                  Text(_money(row['stamp_tax'])),
+                  Text(_money(row['net_pay'])),
+                ],
+            ],
           ),
+        ),
       ],
     );
   }
@@ -404,34 +678,94 @@ class _YazilimBooksScreenState extends ConsumerState<YazilimBooksScreen> {
         ),
         const SizedBox(height: 8),
         Text('Dönem ${report['period'] ?? ''} · ${report['company'] ?? ''} · ${report['country'] ?? ''}'),
-        const SizedBox(height: 16),
-        Text('Satışlar', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        Text('${sales['count'] ?? 0} fatura · Matrah ${_money(sales['base'])} · KDV ${_money(sales['vat'])} · Toplam ${_money(sales['total'])} · Tahsil ${_money(sales['collected'])}'),
         const SizedBox(height: 12),
-        Text('Giderler', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        Text('${expenses['count'] ?? 0} belge · Matrah ${_money(expenses['base'])} · KDV ${_money(expenses['vat'])} · Toplam ${_money(expenses['total'])} · Ödenen ${_money(expenses['paid'])}'),
-        const SizedBox(height: 12),
-        Text('KDV', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        Text('Hesaplanan ${_money(vat['salesVat'])} · İndirilecek ${_money(vat['purchaseVat'])} · Ödenecek ${_money(vat['payable'])} · Devreden ${_money(vat['receivable'])}'),
-        const SizedBox(height: 12),
-        Text('Personel', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        Text('${payroll['count'] ?? 0} kişi · Brüt ${_money(payroll['gross'])} · SGK ${_money(payroll['sgk'])} · Gelir vergisi ${_money(payroll['income_tax'])} · Damga ${_money(payroll['stamp_tax'])} · Net ${_money(payroll['net_pay'])}'),
+        SizedBox(
+          height: 220,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Bölüm', width: 180),
+              YazilimLogoColumn('Adet', width: 90, align: TextAlign.right),
+              YazilimLogoColumn('Matrah / Brüt', width: 140, align: TextAlign.right),
+              YazilimLogoColumn('KDV / Vergi', width: 140, align: TextAlign.right),
+              YazilimLogoColumn('Toplam', width: 140, align: TextAlign.right),
+            ],
+            rows: [
+              [
+                const Text('Satışlar'),
+                Text('${sales['count'] ?? 0}'),
+                Text(_money(sales['base'])),
+                Text(_money(sales['vat'])),
+                Text(_money(sales['total'])),
+              ],
+              [
+                const Text('Giderler'),
+                Text('${expenses['count'] ?? 0}'),
+                Text(_money(expenses['base'])),
+                Text(_money(expenses['vat'])),
+                Text(_money(expenses['total'])),
+              ],
+              [
+                const Text('KDV'),
+                const Text('—'),
+                Text(_money(vat['salesVat'])),
+                Text(_money(vat['purchaseVat'])),
+                Text(_money(vat['payable'])),
+              ],
+              [
+                const Text('Personel'),
+                Text('${payroll['count'] ?? 0}'),
+                Text(_money(payroll['gross'])),
+                Text(_money(payroll['income_tax'])),
+                Text(_money(payroll['net_pay'])),
+              ],
+            ],
+          ),
+        ),
         const SizedBox(height: 12),
         Text('Kasa ve banka', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        for (final account in accounts)
-          ListTile(
-            dense: true,
-            title: Text((account['name'] ?? '').toString()),
-            trailing: Text(_money(account['balance'])),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 180,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Hesap', width: 360),
+              YazilimLogoColumn('Bakiye', width: 140, align: TextAlign.right),
+            ],
+            rows: [
+              for (final account in accounts)
+                [
+                  Text((account['name'] ?? '').toString()),
+                  Text(_money(account['balance'])),
+                ],
+            ],
           ),
+        ),
+        const SizedBox(height: 12),
         Text('Resmi ödemeler', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-        for (final row in official)
-          ListTile(
-            dense: true,
-            title: Text((row['title'] ?? '').toString()),
-            subtitle: Text('${row['status'] == 'paid' ? 'Ödendi' : 'Açık'} · vade ${_date(row['due_date'])}'),
-            trailing: Text('${_money(row['amount'])} TL'),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 220,
+          child: YazilimLogoTable(
+            emptyText: 'Kayıt bulunamadı',
+            columns: const [
+              YazilimLogoColumn('Ödeme', width: 320),
+              YazilimLogoColumn('Vade', width: 110),
+              YazilimLogoColumn('Durum', width: 100),
+              YazilimLogoColumn('Tutar', width: 140, align: TextAlign.right),
+            ],
+            rows: [
+              for (final row in official)
+                [
+                  Text((row['title'] ?? '').toString()),
+                  Text(_date(row['due_date'])),
+                  Text(row['status'] == 'paid' ? 'Ödendi' : 'Açık'),
+                  Text('${_money(row['amount'])} TL'),
+                ],
+            ],
           ),
+        ),
         const SizedBox(height: 16),
         Text(
           'Bu özet muhasebeciye aylık faaliyet, KDV, kasa-banka, bordro ve resmi ödeme dökümü olarak verilir. Beyanname gönderimi ve kurum ödemesi ayrıca resmi kanaldan yapılır.',
