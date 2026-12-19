@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const https = require('https');
 const { query } = require('./_lib/db');
 const { getAuthenticatedUser, hasPageAccess } = require('./_lib/auth');
 const {
@@ -473,12 +474,137 @@ function chargeLabel(payment) {
 
 function paymentAmountHtml(payment) {
   if (payment.fx_currency && Number(payment.fx_amount || 0) > 0) {
+    const rate = Number(payment.invoice_exchange_rate || payment.exchange_rate || 0);
+    const rateLine =
+      rate > 1
+        ? `<div class="muted">Kur ${escapeHtml(rate.toLocaleString('tr-TR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }))}</div>`
+        : '';
     return (
       `<div class="amount">${escapeHtml(moneyLabel(payment.fx_amount, payment.fx_currency))}</div>` +
-      `<div class="try">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, 'TL'))}</div>`
+      `<div class="try">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, 'TL'))}</div>` +
+      rateLine
     );
   }
   return `<div class="amount">${escapeHtml(moneyLabel(Number(payment.amount_minor || 0) / 100, payment.currency))}</div>`;
+}
+
+let liveRateCache = { fetchedAtMs: 0, rates: null };
+
+function fetchText(url, { timeoutMs = 9000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        headers: {
+          'user-agent': 'microvise-crm/1.0',
+          accept: 'text/html,application/json,*/*',
+          'accept-encoding': 'identity',
+        },
+      },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => resolve(data));
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('timeout'));
+    });
+  });
+}
+
+function parseTrNumber(input) {
+  const normalized = String(input || '')
+    .trim()
+    .replace(/\./g, '')
+    .replace(',', '.');
+  const value = Number.parseFloat(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+function parseHalkbankSelling(html, slug) {
+  const idx = String(html || '').indexOf(`/halkbank/${slug}`);
+  if (idx < 0) return null;
+  const slice = html.substring(idx, Math.min(html.length, idx + 1000));
+  const bold = [...slice.matchAll(/<td class="[^"]*text-bold[^"]*"[^>]*>([^<]+)<\/td>/g)].map((match) =>
+    String(match[1] || '').trim(),
+  );
+  const selling = parseTrNumber(bold[1]);
+  return selling != null && selling > 1 ? selling : null;
+}
+
+async function fetchHalkbankRates() {
+  const html = await fetchText('https://kur.doviz.com/halkbank');
+  if (!html || html.length < 1000) return null;
+  const rates = {
+    USD: parseHalkbankSelling(html, 'amerikan-dolari'),
+    EUR: parseHalkbankSelling(html, 'euro'),
+    GBP: parseHalkbankSelling(html, 'sterlin'),
+  };
+  if (rates.USD || rates.EUR || rates.GBP) return rates;
+  return null;
+}
+
+async function fetchFrankfurterRates() {
+  const raw = await fetchText('https://api.frankfurter.dev/v1/latest?base=TRY&symbols=USD,EUR,GBP');
+  const data = JSON.parse(raw);
+  const rates = data?.rates || {};
+  const invert = (value) => {
+    const number = Number(value);
+    return number > 0 ? 1 / number : null;
+  };
+  return {
+    USD: invert(rates.USD),
+    EUR: invert(rates.EUR),
+    GBP: invert(rates.GBP),
+  };
+}
+
+async function currentSellingRate(currency) {
+  const code = String(currency || '').trim().toUpperCase();
+  if (!code || code === 'TRY' || code === 'TL') return 1;
+  const now = Date.now();
+  if (!liveRateCache.rates || now - liveRateCache.fetchedAtMs > 60 * 1000) {
+    let rates = null;
+    try {
+      rates = await fetchHalkbankRates();
+    } catch (_) {
+      rates = null;
+    }
+    if (!rates) {
+      try {
+        rates = await fetchFrankfurterRates();
+      } catch (_) {
+        rates = null;
+      }
+    }
+    if (rates) liveRateCache = { fetchedAtMs: now, rates };
+  }
+  const rate = Number(liveRateCache.rates?.[code] || 0);
+  return rate > 1 ? rate : null;
+}
+
+async function refreshInvoiceRateForPayment(payment) {
+  if (!payment) return payment;
+  if (!['pending', 'failed'].includes(String(payment.status || ''))) return payment;
+  const currency = invoiceCurrency({ currency: payment.invoice_currency });
+  if (currency === 'TRY') return payment;
+  const live = await currentSellingRate(currency);
+  if (!(live > 1)) return payment;
+  await query(
+    `
+      update public.yazilim_invoices
+      set exchange_rate = $2
+      where id = $1
+        and is_active = true
+    `,
+    [payment.invoice_id, live],
+  );
+  return { ...payment, invoice_exchange_rate: live };
 }
 
 const PAYMENT_ACCOUNT = {
@@ -852,12 +978,13 @@ async function handlePublicPay(req, res, token) {
     sendHtml(res, 404, htmlPage('Ödeme yok', '<h1>Ödeme linki bulunamadı</h1>'));
     return;
   }
+  payment = await refreshInvoiceRateForPayment(payment);
   const priced = await priceUnpaidPayment(payment);
   if (priced.error) {
     sendHtml(res, 200, htmlPage('Kur yok', `<h1>${escapeHtml(priced.error)}</h1>`));
     return;
   }
-  payment = priced.payment;
+  payment = { ...priced.payment, invoice_exchange_rate: payment.invoice_exchange_rate };
   if (payment.status === 'paid') {
     sendHtml(
       res,
