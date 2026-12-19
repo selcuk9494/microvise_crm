@@ -1795,8 +1795,15 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   );
                 }
 
+                final tableWidth = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : widths.fold<double>(0, (sum, width) => sum + width);
+                final tableHeight = constraints.maxHeight.isFinite
+                    ? constraints.maxHeight
+                    : null;
                 return SizedBox(
-                    width: constraints.maxWidth,
+                    width: tableWidth,
+                    height: tableHeight,
                     child: Column(
                       children: [
                         DecoratedBox(
