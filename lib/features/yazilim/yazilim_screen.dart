@@ -333,13 +333,11 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
       subtitle: _subtitle,
       compactHeader: false,
       actions: [
-        if (widget.section == 'fatura' || widget.section == 'acik') ...[
-          ..._invoiceHeaderIcons(),
+        if (widget.section == 'fatura' || widget.section == 'acik')
           FilledButton(
             onPressed: _loading ? null : _openNewInvoice,
             child: const Text('Fatura kes'),
           ),
-        ],
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -466,18 +464,18 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                 ),
             ],
             columns: const [
-              _ErpColumn('', 52),
-              _ErpColumn('Fatura No', 124),
-              _ErpColumn('Cari', 168, flex: 2),
-              _ErpColumn('Tarih', 92),
-              _ErpColumn('Açıklama', 140, flex: 2),
-              _ErpColumn('Etiket', 132),
-              _ErpColumn('Toplam', 124, end: true),
-              _ErpColumn('Kalan', 124, end: true),
-              _ErpColumn('Durum', 76),
-              _ErpColumn('Gönderim', 108),
-              _ErpColumn('E-fatura', 92),
-              _ErpColumn('İşlem', 124),
+              _ErpColumn('', 40),
+              _ErpColumn('Fatura No', 108),
+              _ErpColumn('Cari', 140, flex: 2),
+              _ErpColumn('Tarih', 84),
+              _ErpColumn('Açıklama', 120, flex: 2),
+              _ErpColumn('Etiket', 96),
+              _ErpColumn('Toplam', 108, end: true),
+              _ErpColumn('Kalan', 108, end: true),
+              _ErpColumn('Durum', 70),
+              _ErpColumn('Gönderim', 96),
+              _ErpColumn('E-fatura', 78),
+              _ErpColumn('İşlem', 108),
             ],
             rows: [
               for (final invoice in slice) _invoiceCells(invoice, money),
@@ -582,8 +580,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               ],
             ),
             const Gap(8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
               children: [
             _erpDateField('Fatura tarihi (başlangıç)', _invoiceFromDraft, () {
               _pickInvoiceDate(start: true);
@@ -620,6 +620,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             ),
             _erpApply(_applyInvoiceFilters),
             _erpClear(_clearInvoiceFilters),
+            const Gap(8),
+            ..._invoiceHeaderIcons(),
               ],
             ),
           ],
@@ -1745,7 +1747,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
               builder: (context, constraints) {
                 final base = columns.fold<double>(0, (sum, column) => sum + column.width);
                 final available = constraints.maxWidth;
-                final scale = 1.0;
+                final scale = base > available && base > 0 ? available / base : 1.0;
                 final extra = available > base ? (available - base).clamp(0, 4000).toDouble() : 0.0;
                 final flexSum = columns.fold<int>(0, (sum, column) => sum + column.flex);
                 final widths = [
@@ -1753,7 +1755,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                     column.width * scale +
                         (flexSum == 0 ? 0 : extra * column.flex / flexSum),
                 ];
-                final tableWidth = widths.fold<double>(0, (sum, width) => sum + width);
                 Widget line(List<Widget> cells, {required bool header}) {
                   return SizedBox(
                     height: header ? 34 : rowHeight,
@@ -1763,7 +1764,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                           SizedBox(
                             width: widths[i],
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               child: Align(
                                 alignment: columns[i].end
                                     ? Alignment.centerRight
@@ -1794,12 +1795,8 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   );
                 }
 
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: tableWidth < constraints.maxWidth
-                        ? constraints.maxWidth
-                        : tableWidth,
+                return SizedBox(
+                    width: constraints.maxWidth,
                     child: Column(
                       children: [
                         DecoratedBox(
@@ -1859,7 +1856,6 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                         ),
                       ],
                     ),
-                  ),
                 );
               },
             ),
