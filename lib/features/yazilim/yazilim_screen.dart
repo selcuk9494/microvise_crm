@@ -468,10 +468,10 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             columns: const [
               _ErpColumn('', 40),
               _ErpColumn('Fatura No', 118),
-              _ErpColumn('Cari', 128, flex: 2),
+              _ErpColumn('Cari', 220, flex: 3, minWidth: 176),
               _ErpColumn('Tarih', 92),
-              _ErpColumn('Açıklama', 108, flex: 2),
-              _ErpColumn('Etiket', 92),
+              _ErpColumn('Açıklama', 96, flex: 1, minWidth: 64),
+              _ErpColumn('Etiket', 88, minWidth: 72),
               _ErpColumn('Toplam', 128, end: true),
               _ErpColumn('Kalan', 128, end: true),
               _ErpColumn('Durum', 78),
@@ -1052,16 +1052,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
         ),
         const Gap(6),
         Expanded(
-          child: Text(
-            trimmed.isEmpty ? '—' : trimmed,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.inter(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: _Erp.text,
-              height: 1.2,
-              letterSpacing: -0.1,
+          child: Tooltip(
+            message: trimmed.isEmpty ? '—' : trimmed,
+            waitDuration: const Duration(milliseconds: 400),
+            child: Text(
+              trimmed.isEmpty ? '—' : trimmed,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: _Erp.text,
+                height: 1.2,
+                letterSpacing: -0.1,
+              ),
             ),
           ),
         ),
@@ -1596,7 +1600,7 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
             headerColor: const Color(0xFFF8FAFC),
             rowFills: _zebra(slice.length),
             columns: const [
-              _ErpColumn('Cari', 240, flex: 1),
+              _ErpColumn('Cari', 240, flex: 1, minWidth: 176),
               _ErpColumn('Fatura No', 140),
               _ErpColumn('Tarih', 118),
               _ErpColumn('Tutar', 112, end: true),
@@ -1950,20 +1954,20 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   }
                 } else if (available.isFinite && sum > available) {
                   var overflow = sum - available;
-                  for (var i = 0; i < columns.length && overflow > 0; i++) {
-                    if (columns[i].flex <= 0) continue;
-                    final floor = 72.0;
-                    final room = (widths[i] - floor).clamp(0, widths[i]).toDouble();
+                  final shrinkable = [
+                    for (var i = 0; i < columns.length; i++)
+                      if (widths[i] > columns[i].floor) i,
+                  ]..sort((a, b) {
+                      final flexCmp = columns[a].flex.compareTo(columns[b].flex);
+                      if (flexCmp != 0) return flexCmp;
+                      return a.compareTo(b);
+                    });
+                  for (final i in shrinkable) {
+                    if (overflow <= 0) break;
+                    final room = widths[i] - columns[i].floor;
                     final take = room < overflow ? room : overflow;
                     widths[i] -= take;
                     overflow -= take;
-                  }
-                  sum = widths.fold<double>(0, (total, width) => total + width);
-                  if (sum > available && sum > 0) {
-                    final scale = available / sum;
-                    for (var i = 0; i < widths.length; i++) {
-                      widths[i] *= scale;
-                    }
                   }
                 }
                 Widget line(List<Widget> cells, {required bool header}) {
@@ -2006,13 +2010,16 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                   );
                 }
 
+                final contentWidth = widths.fold<double>(0, (total, width) => total + width);
                 final tableWidth = constraints.maxWidth.isFinite
-                    ? constraints.maxWidth
-                    : widths.fold<double>(0, (sum, width) => sum + width);
+                    ? (contentWidth > constraints.maxWidth
+                          ? contentWidth
+                          : constraints.maxWidth)
+                    : contentWidth;
                 final tableHeight = constraints.maxHeight.isFinite
                     ? constraints.maxHeight
                     : null;
-                return SizedBox(
+                final table = SizedBox(
                     width: tableWidth,
                     height: tableHeight,
                     child: Column(
@@ -2068,6 +2075,14 @@ class _YazilimScreenState extends ConsumerState<YazilimScreen> {
                       ],
                     ),
                 );
+                if (constraints.maxWidth.isFinite &&
+                    tableWidth > constraints.maxWidth) {
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: table,
+                  );
+                }
+                return table;
               },
             ),
           ),
@@ -2701,12 +2716,21 @@ class _ErpTintedRowState extends State<_ErpTintedRow> {
 }
 
 class _ErpColumn {
-  const _ErpColumn(this.title, this.width, {this.end = false, this.flex = 0});
+  const _ErpColumn(
+    this.title,
+    this.width, {
+    this.end = false,
+    this.flex = 0,
+    this.minWidth,
+  });
 
   final String title;
   final double width;
   final bool end;
   final int flex;
+  final double? minWidth;
+
+  double get floor => minWidth ?? (flex > 0 ? 72.0 : width);
 }
 
 class _Erp {
