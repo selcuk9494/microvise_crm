@@ -265,12 +265,15 @@ class _YazilimExpenseFormScreenState
       setState(() {});
       final tax = parsed is Map ? parsed['tax_total'] : null;
       final grand = parsed is Map ? parsed['grand_total'] ?? parsed['amount'] : null;
+      final warning = parsed is Map ? (parsed['warning'] ?? '').toString() : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            lineCount > 0
-                ? 'Fiş okundu: $lineCount satır, KDV ${tax ?? '—'}, toplam ${grand ?? '—'}.'
-                : 'Fiş okundu. Alanları kontrol edin.',
+            warning.isNotEmpty
+                ? warning
+                : lineCount > 0
+                    ? 'Fiş okundu: $lineCount satır, KDV ${tax ?? '—'}, toplam ${grand ?? '—'}.'
+                    : 'Fiş okundu. Alanları kontrol edin.',
           ),
         ),
       );
