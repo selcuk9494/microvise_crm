@@ -715,7 +715,7 @@ function paymentDueLabel() {
 
 function paymentNoticeText(due) {
   return (
-    `Bu ileti otomatik olarak hazırlanmıştır.\n` +
+    `Bu iletiyi Mic AI göndermiştir.\n` +
     `Son ödeme tarihi: ${due}\n` +
     `Bu tarihe kadar ödeme alınmazsa faturaya bağlı hizmet aksar.\n`
   );
@@ -730,7 +730,7 @@ function paymentNoticeHtml(due) {
           <td style="padding:12px 14px;font-family:Segoe UI,Arial,sans-serif;">
             <div style="font-size:12px;font-weight:700;color:#92400e;">Son ödeme tarihi</div>
             <div style="margin-top:2px;font-size:18px;font-weight:800;color:#92400e;">${date}</div>
-            <div style="margin-top:8px;font-size:13px;line-height:1.45;color:#78350f;">Bu ileti otomatik olarak hazırlanmıştır. Belirtilen tarihe kadar ödeme alınmazsa faturaya bağlı hizmet aksar.</div>
+            <div style="margin-top:8px;font-size:13px;line-height:1.45;color:#78350f;">Bu iletiyi Mic AI göndermiştir. Belirtilen tarihe kadar ödeme alınmazsa faturaya bağlı hizmet aksar.</div>
           </td>
         </tr>
       </table>
@@ -753,7 +753,8 @@ function paymentMailText({ customerName, invoiceNumber, amountLabel, url, intro,
         `${PAYMENT_ACCOUNT.name}\n` +
         `Halk Bank TL: ${PAYMENT_ACCOUNT.tl}\n` +
         `Halk Bank USD: ${PAYMENT_ACCOUNT.usd}\n`
-      : '')
+      : '') +
+    `\nBu iletiyi Mic AI göndermiştir.\n`
   );
 }
 
@@ -842,6 +843,7 @@ function paymentMailHtml({ customerName, invoiceNumber, amountLabel, url, intro,
           <tr>
             <td style="padding:6px 20px 16px;font-family:Segoe UI,Arial,sans-serif;font-size:12px;line-height:1.4;color:#64748b;">
               ${url ? 'Kartla ödeme Kuveyt Türk 3D Secure ile alınır. Kart bilgisi Microvise’de saklanmaz.<br>' : ''}
+              Bu iletiyi Mic AI göndermiştir.<br>
               crm.microvise.net
             </td>
           </tr>
